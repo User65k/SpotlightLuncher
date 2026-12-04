@@ -25,7 +25,7 @@ feature/home/
     │   │   ├── ClockView.kt      the top bar's time and date, following the Clock port
     │   │   ├── OutlinedTextView.kt  a text on the wallpaper, with :ui's WallpaperOutline around it
     │   │   ├── HomeBody.kt      shares the first viewport between a ready header and grid; scrolls to optional content below it
-    │   │   ├── HomeFeatured.kt  cancellable decorative poster/logo jobs and slideshow rotation
+    │   │   ├── HomeFeatured.kt  cancellable poster/logo jobs, slideshow navigation, content action and rotation
     │   │   ├── FeaturedContentView.kt  complete slides, captions and wallpaper-revealing artwork feathers
     │   │   ├── HomeContent.kt   follows content opt-ins and provider changes; cancellable reads and visible artwork
     │   │   ├── ContentRowView.kt  horizontal published-content cards, their focus and bounded artwork
@@ -190,8 +190,8 @@ translucent, they took a light picture's colors, muddy inside their dark edge. T
 preview draws the date's block alike.
 
 The bar itself isn't focusable. An item that should be reachable with the D-pad (the settings
-gear) is a focusable view in it, and Up from the first row of tiles moves there through
-Android's own focus search ([Focus](#focus)). In the bar, Left and Right move only among its
+gear) is a focusable view in it. Up from the first row of tiles reaches a ready featured
+slideshow, then the gear; without a slideshow it reaches the gear directly ([Focus](#focus)). In the bar, Left and Right move only among its
 items, in the order they're laid out, and do nothing at its ends, where Android's search would go
 on to a tile below; Down goes back to the tiles. Focus in the bar stays there when the apps change
 on a return to the home screen; otherwise it stays on the same app.
@@ -401,14 +401,15 @@ next row's tile nearest across, which in full rows is the one right above or bel
 near, which a centered row half a column off puts on either side, the left one. Right after a move
 Up or Down, the opposite key goes back to the tile it came from, even where another is as near or
 nearer, so Down then Up is always a round trip; a move Left or Right forgets the way back. Up out
-of the first row is the only way to the top bar; at every other edge the focus stays, except Down
-from the bottom row when optional content is present (below).
+of the first row reaches a ready [featured slideshow](#featured-new-releases), then the top bar,
+or the bar directly without it. At every other edge the focus stays, except Down from the
+bottom row when optional content is present (below).
 
 `TileFocus` (`:domain`) decides all of this; `AppTilesView` asks it in `focusSearch`, and forgets
 its last move whenever a tile moves. Android's own search would go to the nearest view that way
 anywhere on the screen: past a row's end to a tile of another row, and to the settings gear, which
 on a 1080p TV ends a pixel right of the last tile, as the tiles' width rounds down. It only takes
-Up out of the tiles, where the gear is the one thing above.
+Up out of the tiles when no ready slideshow supplies that edge.
 
 ### Optional content rows
 
@@ -493,23 +494,33 @@ row's card limit, using the same master/type/source opt-ins and hidden-package e
 filtered poster disappears immediately even when the ordinary rows do not change. No second
 provider read or observer is needed.
 
-The header is decorative, never a focus stop: use the Watch Next cards to open a program.
-`FeaturedContentView` stays `GONE`, reserving no space, until a poster and the branding attempts
+The header never takes initial focus. Up from the first app row reaches it; Left/Right moves
+backward/forward with wraparound, skipping unusable artwork, and OK opens the shown program
+through `ContentLauncher`. Down returns to the departed app, or a remaining tile if it was
+removed; Up reaches the settings entry. A focused header keeps focus when the apps refresh;
+filtering it away returns focus to the grid. `FeaturedContentView` stays `GONE`, reserving no
+space, until a poster and the branding attempts
 have completed. The poster falls back to a thumbnail, and a published logo to the source app's
 logo or icon through `ContentSourceImages`; a missing logo leaves the source name. All images
 load in separate `LatestRequest` jobs at `JobPriority.FEATURED_ARTWORK`, below visible cards and
 startup work. Artwork requests preserve their ratio within 1280×720 and one million pixels;
 source logos are bounded to 512×512. No view starts a worker or performs package lookups.
 
-Complete poster/logo/caption slides crossfade over 600 ms, rotating every eight seconds when
-more than one candidate remains usable. Optional episode, season, release date, duration and
+Complete poster/logo/caption slides crossfade over 600 ms, rotating every ten seconds when
+more than one candidate remains usable and the slideshow isn't focused. Focus cancels pending
+automatic image work and completes any fade so OK always acts on a stable selection. Manual
+navigation replaces pending manual work; leaving focus starts a fresh full interval after the
+selected slide is ready. Optional episode, season, release date, duration and
 description come from the provider. Short headers omit secondary lines rather than clipping
 text. Independent left and bottom alpha masks reveal the actual wallpaper; no solid backdrop
 is substituted. Drawing reuses the masks, crop and paints. Clearing drops image references
 without recycling bitmaps shared with another consumer.
 
-A ready header takes at most 220 dp or 40% of the body viewport, with the grid using the rest.
-Both scroll away together, so content rows still use the full body viewport. A `GONE` header
+A ready caption area takes at most 220 dp or 40% of the body viewport, with the grid using the
+rest. The view and its artwork span the whole body behind the grid, above the wallpaper, so its
+bottom feather continues underneath the tiles and isn't clipped by the grid's own scrolling.
+Captions and artwork scroll away with the grid as the body moves to content rows, which still
+use the full body viewport. A `GONE` header
 is explicitly premeasured against the whole body, not its previous measured height, to know
 which artwork size to request without reserving loading space. Rotation and loads pause
 when the body scrolls away from the top; a ready header keeps its space meanwhile. Changes

@@ -14,6 +14,7 @@ import com.luncher.domain.content.ContentArtwork
 import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentSourceImages
 import com.luncher.domain.content.FakeContentArtwork
+import com.luncher.domain.content.FakeContentLauncher
 import com.luncher.domain.content.FakeContentSourceImages
 import com.luncher.domain.content.WatchNextType
 import com.luncher.domain.jobs.JobPriority
@@ -33,6 +34,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
+import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 import kotlin.math.abs
 
@@ -230,17 +232,17 @@ class HomeFeaturedTest {
     }
 
     @Test
-    fun `rotation waits eight seconds and keeps the valid complete slide during late artwork and logo`() {
+    fun `rotation waits ten seconds and keeps the valid complete slide during late artwork and logo`() {
         val f = fixture
         val first = f.poster(program(1))
         val second = f.poster(program(2))
         f.start(listOf(first, second))
         f.complete()
-        f.advance(7_999)
+        f.advance(9_999)
         assertEquals(0, f.jobs.pending)
         f.advance(1)
         assertEquals(listOf(JobPriority.FEATURED_ARTWORK), f.jobs.pendingPriorities())
-        f.advance(24_000)
+        f.advance(30_000)
         assertEquals(1, f.jobs.pending)
         assertEquals(first, f.view.program)
         f.step()
@@ -250,7 +252,7 @@ class HomeFeaturedTest {
         f.step()
         assertEquals(second, f.view.program)
         assertEquals("Delivering a complete slide must not advance the clock", readyAt, SystemClock.uptimeMillis())
-        f.advance(7_999)
+        f.advance(9_999)
         assertEquals(0, f.jobs.pending)
         f.advance(1)
         assertEquals(1, f.jobs.pending)
@@ -265,7 +267,7 @@ class HomeFeaturedTest {
         val broken = program(2)
         f.start(listOf(first, broken))
         f.complete()
-        f.advance(8_000)
+        f.advance(10_000)
         f.complete()
         assertEquals(first, f.view.program)
         assertEquals(1, f.artwork.requests.count { it.uri == broken.posterUri })
@@ -285,10 +287,10 @@ class HomeFeaturedTest {
         assertEquals(1, f.jobs.pending)
         f.complete()
         val requests = f.artwork.requests.size
-        f.advance(4_000)
+        f.advance(5_000)
         repeat(4) { f.controller.show(listOf(first.copy(), second.copy()), names.toMap()); f.controller.layout() }
         assertEquals(requests, f.artwork.requests.size)
-        f.advance(4_000)
+        f.advance(5_000)
         assertEquals(1, f.jobs.pending)
         f.complete()
         assertEquals(second, f.view.program)
@@ -314,7 +316,7 @@ class HomeFeaturedTest {
         f.complete()
         assertEquals(first, f.view.program)
         val resized = f.artwork.requests.last()
-        assertTrue(resized.width < large.width)
+        assertTrue(resized.height < large.height)
         assertEquals(f.view.artworkWidth, resized.width)
         assertEquals(f.view.artworkHeight, resized.height)
         assertEquals(1, f.sources.requests.size)
@@ -365,7 +367,7 @@ class HomeFeaturedTest {
         val second = f.poster(program(2))
         f.start(listOf(first, second))
         f.complete()
-        f.advance(8_000)
+        f.advance(10_000)
         assertTrue(f.jobs.runNext()) // the next poster has posted a result but is not delivered
         f.controller.show(listOf(second), emptyMap())
         assertEquals(View.GONE, f.view.visibility)
@@ -383,7 +385,7 @@ class HomeFeaturedTest {
         val second = f.poster(program(2))
         f.start(listOf(first, second))
         f.complete()
-        f.advance(8_000)
+        f.advance(10_000)
         f.complete()
         assertEquals(2, f.visibleSlides())
         f.advance(10) // The first frame establishes ValueAnimator's start time.
@@ -409,7 +411,7 @@ class HomeFeaturedTest {
         val second = f.poster(program(2))
         f.start(listOf(first, second))
         f.complete()
-        f.advance(8_000)
+        f.advance(10_000)
         assertEquals(1, f.jobs.pending)
         f.controller.show(emptyList(), emptyMap())
         assertEquals(0, f.jobs.pending)
@@ -452,7 +454,7 @@ class HomeFeaturedTest {
         f.start(listOf(first, second))
         f.complete()
         val height = f.view.measuredHeight
-        f.advance(8_000)
+        f.advance(10_000)
         assertTrue(f.jobs.runNext())
         f.scroll(1)
         f.idle()
@@ -526,7 +528,7 @@ class HomeFeaturedTest {
         val second = f.poster(program(2))
         f.start(listOf(first, second))
         f.complete()
-        f.advance(8_000)
+        f.advance(10_000)
         f.controller.stop()
         assertEquals(0, f.jobs.pending)
         assertEquals(View.GONE, f.view.visibility)
@@ -584,11 +586,630 @@ class HomeFeaturedTest {
         assertNull(f.shownLogo())
     }
 
+    @Test
+    fun `manual previous and next wrap while focused without starting automatic rotation`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val third = f.poster(program(3))
+        f.start(listOf(first, second, third))
+        f.complete()
+        f.focus()
+        for ((direction, expected) in listOf(-7 to third, 4 to first, 1 to second, -1 to first)) {
+            f.navigate(direction)
+            assertEquals(1, f.jobs.pending)
+            f.complete()
+            assertEquals(expected, f.view.program)
+        }
+        f.advance(100_000)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `zero direction and manual navigation of a lone slide leave no work or timer`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        f.navigate(1)
+        f.start(listOf(first))
+        f.complete()
+        f.focus()
+        f.navigate(0)
+        f.navigate(-1)
+        f.navigate(1)
+        f.complete()
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.artwork.requests.size)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `previous skips unsupported and broken targets in the same direction without retrying them`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val broken = program(3).copy(thumbnailUri = "content://thumbnails/broken")
+        val unsupported = program(4).copy(posterUri = "file:///private/poster")
+        f.start(listOf(first, second, broken, unsupported))
+        f.complete()
+        f.focus()
+        f.navigate(-1)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertEquals(listOf(first.posterUri, broken.posterUri, broken.thumbnailUri, second.posterUri),
+            f.artwork.requests.map { it.uri })
+        f.navigate(-1)
+        f.complete()
+        assertEquals(first, f.view.program)
+        f.navigate(-1)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertEquals(1, f.artwork.requests.count { it.uri == broken.posterUri })
+        assertEquals(1, f.artwork.requests.count { it.uri == broken.thumbnailUri })
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `manual previous replaces an automatic target using the shown slide rather than the pending one`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val third = f.poster(program(3))
+        f.start(listOf(first, second, third))
+        f.complete()
+        f.advance(10_000)
+        assertTrue(f.jobs.runNext())
+        f.navigate(-1)
+        f.idle()
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(third, f.view.program)
+        assertEquals(listOf(first.posterUri, second.posterUri, third.posterUri), f.artwork.requests.map { it.uri })
+        assertEquals(2, f.sources.requests.size)
+    }
+
+    @Test
+    fun `rapid navigation steps from the pending manual target and drops queued and posted old work`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val third = f.poster(program(3))
+        f.start(listOf(first, second, third))
+        f.complete()
+        f.focus()
+        f.navigate(1) // second is queued
+        f.navigate(1) // third replaces second before its job runs
+        assertEquals(1, f.jobs.pending)
+        assertTrue(f.jobs.runNext()) // third's poster has posted a result
+        f.navigate(-1) // second replaces that posted result
+        f.idle()
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertEquals(listOf(first.posterUri, third.posterUri, second.posterUri), f.artwork.requests.map { it.uri })
+        assertEquals(2, f.sources.requests.size)
+        f.navigate(1)
+        f.navigate(-1) // returning to the shown slide needs no reload
+        assertEquals(0, f.jobs.pending)
+        assertEquals(second, f.view.program)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `rapid navigation around to the shown slide cancels the pending selection`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.focus()
+        f.navigate(1)
+        f.navigate(1)
+        f.complete()
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.artwork.requests.size)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `a newer manual selection stops a running noncooperative decode and ignores its result`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val third = f.poster(program(3))
+        f.start(listOf(first, second, third))
+        f.complete()
+        f.focus()
+        f.navigate(1)
+        f.duringArtwork = { _, stopped ->
+            assertFalse(stopped())
+            f.navigate(1)
+            assertTrue(stopped())
+        }
+        assertTrue(f.jobs.runNext())
+        f.duringArtwork = null
+        assertFalse(f.hasPendingCallbacks())
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(third, f.view.program)
+        assertEquals(listOf(first.posterUri, second.posterUri, third.posterUri), f.artwork.requests.map { it.uri })
+        assertEquals(2, f.sources.requests.size)
+    }
+
+    @Test
+    fun `focus pauses rotation and blur starts a full ten seconds rather than the time left`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.advance(6_000)
+        f.focus()
+        repeat(4) { f.controller.layout() }
+        f.advance(100_000)
+        assertEquals(first, f.view.program)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.hasPendingCallbacks())
+        f.blur()
+        f.advance(9_999)
+        assertEquals(0, f.jobs.pending)
+        f.advance(1)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+    }
+
+    @Test
+    fun `focus cancels an already queued automatic target instead of resuming it immediately on blur`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.advance(10_000)
+        assertEquals(1, f.jobs.pending)
+        f.focus()
+        assertEquals(0, f.jobs.pending)
+        f.controller.layout()
+        f.complete()
+        assertEquals(first, f.view.program)
+        f.blur()
+        f.advance(9_999)
+        assertEquals(0, f.jobs.pending)
+        f.advance(1)
+        f.complete()
+        assertEquals(second, f.view.program)
+    }
+
+    @Test
+    fun `focus removes an already posted automatic logo result before it can switch the slide`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.advance(10_000)
+        f.step()
+        assertTrue(f.jobs.runNext())
+        assertTrue(f.hasPendingCallbacks())
+        f.focus()
+        assertFalse(f.hasPendingCallbacks())
+        f.idle()
+        f.advance(100_000)
+        assertEquals(first, f.view.program)
+        assertEquals(0, f.jobs.pending)
+        f.blur()
+        f.advance(9_999)
+        assertEquals(0, f.jobs.pending)
+        f.advance(1)
+        f.complete()
+        assertEquals(second, f.view.program)
+    }
+
+    @Test
+    fun `focus stops running automatic poster and logo jobs before their late results can post`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.advance(10_000)
+        f.duringArtwork = { _, stopped ->
+            assertFalse(stopped())
+            f.focus()
+            assertTrue(stopped())
+        }
+        assertTrue(f.jobs.runNext())
+        f.duringArtwork = null
+        assertFalse(f.hasPendingCallbacks())
+        f.complete()
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.sources.requests.size)
+        f.blur()
+        f.advance(10_000)
+        f.step()
+        f.duringSource = { stopped ->
+            assertFalse(stopped())
+            f.focus()
+            assertTrue(stopped())
+        }
+        assertTrue(f.jobs.runNext())
+        f.duringSource = null
+        f.complete()
+        assertEquals(first, f.view.program)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `blur preserves a manual load and its completion starts a full ten second interval`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.focus()
+        f.navigate(-1)
+        f.step()
+        f.blur()
+        assertEquals(1, f.jobs.pending)
+        f.advance(30_000)
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+        f.advance(9_999)
+        assertEquals(0, f.jobs.pending)
+        f.advance(1)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(first, f.view.program)
+    }
+
+    @Test
+    fun `focus preserves a manual result already posted before focus arrived`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.navigate(1)
+        assertTrue(f.jobs.runNext())
+        f.focus()
+        f.complete()
+        assertEquals(second, f.view.program)
+        f.advance(100_000)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `scrolling away and back preserves a manual previous requests fallback direction`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val broken = program(3)
+        f.start(listOf(first, second, broken))
+        f.complete()
+        f.navigate(-1)
+        f.scroll(20)
+        assertEquals(0, f.jobs.pending)
+        f.scroll(0)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertEquals(listOf(first.posterUri, broken.posterUri, second.posterUri), f.artwork.requests.map { it.uri })
+    }
+
+    @Test
+    fun `activation opens only the shown program and uses the existing unavailable toast on refusal`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.activate()
+        f.start(listOf(first, second))
+        f.activate()
+        assertTrue(f.launcher.opened.isEmpty())
+        f.complete()
+        f.focus()
+        f.navigate(1)
+        f.activate()
+        assertEquals(listOf(first), f.launcher.opened)
+        f.complete()
+        f.activate()
+        assertEquals(listOf(first, second), f.launcher.opened)
+        f.launcher.available = false
+        f.activate()
+        assertEquals(listOf(first, second, second), f.launcher.opened)
+        assertEquals(f.context.getString(R.string.home_content_unavailable), ShadowToast.getTextOfLatestToast())
+        assertNull(shadowOf(f.context).nextStartedActivity)
+        f.controller.stop()
+        f.navigate(1)
+        f.activate()
+        f.controller.layout()
+        assertEquals(3, f.launcher.opened.size)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `focused caption updates keep the same program and images without a fade or reload`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val logo = f.bitmap()
+        f.sources.images[first.packageName] = logo
+        f.start(listOf(first, second))
+        f.complete()
+        f.focus()
+        val updated = first.copy(title = "Updated title", description = "Updated description", episodeTitle = "Updated episode")
+        f.controller.show(listOf(updated, second), mapOf(first.packageName to "Renamed source"))
+        assertTrue(f.view.hasFocus())
+        assertEquals(updated, f.view.program)
+        assertEquals("Updated title", f.shownText(R.id.home_featured_title))
+        assertEquals("Renamed source", f.shownText(R.id.home_featured_source))
+        assertSame(logo, f.shownLogo())
+        assertEquals(1, f.visibleSlides())
+        assertEquals(1, f.artwork.requests.size)
+        assertEquals(1, f.sources.requests.size)
+        assertEquals(0, f.jobs.pending)
+        f.activate()
+        assertEquals(listOf(updated), f.launcher.opened)
+        f.advance(100_000)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `focused artwork URI changes refresh the current program without losing focus or fading old slides`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        f.start(listOf(first))
+        f.complete()
+        f.focus()
+        val poster = first.copy(posterUri = "content://posters/revised")
+        val thumbnail = poster.copy(thumbnailUri = "content://thumbnails/revised")
+        val logo = thumbnail.copy(logoUri = "content://logos/revised")
+        f.artwork.images[checkNotNull(logo.logoUri)] = f.bitmap()
+        for (replacement in listOf(poster, thumbnail, logo)) {
+            f.poster(replacement)
+            val requests = f.artwork.requests.size
+            f.controller.show(listOf(replacement), emptyMap())
+            assertTrue(f.view.hasFocus())
+            assertEquals(replacement, f.view.program)
+            assertEquals(1, f.visibleSlides())
+            assertEquals(1, f.jobs.pending)
+            // Another metadata notification must not mark the still-old artwork as refreshed.
+            val updated = replacement.copy(title = "Revised ${replacement.posterUri} ${replacement.logoUri}")
+            f.controller.show(listOf(updated), emptyMap())
+            assertTrue(f.view.hasFocus())
+            assertEquals(1, f.jobs.pending)
+            f.step()
+            assertTrue(f.view.hasFocus())
+            f.complete()
+            assertEquals(updated, f.view.program)
+            assertTrue(f.artwork.requests.size > requests)
+            assertEquals(1, f.visibleSlides())
+            assertTrue(f.view.hasFocus())
+            assertFalse(f.hasPendingCallbacks())
+        }
+        assertSame(f.artwork.images[checkNotNull(logo.logoUri)], f.shownLogo())
+    }
+
+    @Test
+    fun `filtering another candidate drops its outgoing slide while the allowed current program stays focused`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.focus()
+        f.navigate(1)
+        f.complete()
+        assertEquals(2, f.visibleSlides())
+        f.controller.show(listOf(second), emptyMap())
+        assertTrue(f.view.hasFocus())
+        assertEquals(second, f.view.program)
+        assertEquals(1, f.visibleSlides())
+        assertEquals(1f, f.slide().alpha)
+        assertEquals(0, f.jobs.pending)
+        f.advance(100_000)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `a matching id from a different package is a true removal and clears the focused program`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val other = f.poster(program(1, "tv.other"))
+        f.start(listOf(first, other))
+        f.complete()
+        f.focus()
+        f.controller.show(listOf(other), emptyMap())
+        assertNull(f.view.program)
+        assertEquals(View.GONE, f.view.visibility)
+        assertFalse(f.view.hasFocus())
+        f.complete()
+        assertEquals(other, f.view.program)
+        assertEquals(1, f.visibleSlides())
+    }
+
+    @Test
+    fun `catalog and source name updates restart the latest manual target and preserve previous fallback direction`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val broken = program(3)
+        val extra = f.poster(program(4))
+        f.start(listOf(first, second, broken))
+        f.complete()
+        f.focus()
+        f.navigate(-1)
+        assertTrue(f.jobs.runNext()) // an old failure is posted but not delivered
+        val updated = broken.copy(title = "Updated target", posterUri = "content://posters/revised-broken")
+        f.controller.show(listOf(first, second, updated, extra), mapOf(first.packageName to "Renamed source"))
+        assertTrue(f.view.hasFocus())
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertTrue(f.view.hasFocus())
+        assertEquals("Renamed source", f.shownText(R.id.home_featured_source))
+        assertEquals(listOf(first.posterUri, broken.posterUri, updated.posterUri, second.posterUri), f.artwork.requests.map { it.uri })
+    }
+
+    @Test
+    fun `a source name update alone restarts a pending manual selection while focused`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.focus()
+        f.navigate(1)
+        f.controller.show(listOf(first, second), mapOf(first.packageName to "Renamed source"))
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertEquals("Renamed source", f.shownText(R.id.home_featured_source))
+        assertTrue(f.view.hasFocus())
+    }
+
+    @Test
+    fun `resize restarts a pending manual previous request at the new geometry and keeps its fallback direction`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val broken = program(3)
+        f.start(listOf(first, second, broken))
+        f.complete()
+        f.focus()
+        f.navigate(-1)
+        assertTrue(f.jobs.runNext())
+        f.resize(1280, 700)
+        assertTrue(f.view.hasFocus())
+        assertEquals(first, f.view.program)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertTrue(f.view.hasFocus())
+        assertEquals(listOf(first.posterUri, broken.posterUri, broken.posterUri, second.posterUri), f.artwork.requests.map { it.uri })
+        assertEquals(f.view.artworkWidth, f.artwork.requests.last().width)
+        assertEquals(f.view.artworkHeight, f.artwork.requests.last().height)
+    }
+
+    @Test
+    fun `a scrolled out manual previous selection survives catalog names and geometry changes until returning`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val broken = program(3)
+        f.start(listOf(first, second, broken))
+        f.complete()
+        f.focus()
+        f.navigate(-1)
+        f.scroll(20)
+        val updated = broken.copy(posterUri = "content://posters/updated-broken")
+        f.controller.show(listOf(first, second, updated), mapOf(first.packageName to "Renamed source"))
+        f.resize(1280, 700)
+        assertEquals(0, f.jobs.pending)
+        f.scroll(0)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+        assertTrue(f.view.hasFocus())
+        assertEquals(listOf(first.posterUri, updated.posterUri, second.posterUri), f.artwork.requests.map { it.uri })
+        assertEquals(f.view.artworkWidth, f.artwork.requests.last().width)
+        assertEquals(f.view.artworkHeight, f.artwork.requests.last().height)
+    }
+
+    @Test
+    fun `removed manual targets and optout discard pending selections instead of bringing them back`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        val third = f.poster(program(3))
+        f.start(listOf(first, second, third))
+        f.complete()
+        f.focus()
+        f.navigate(1)
+        f.controller.show(listOf(first, third), emptyMap())
+        assertTrue(f.view.hasFocus())
+        assertEquals(first, f.view.program)
+        assertEquals(0, f.jobs.pending)
+        f.navigate(1)
+        assertTrue(f.jobs.runNext())
+        f.controller.show(emptyList(), emptyMap())
+        f.resize(1280, 700)
+        f.idle()
+        assertNull(f.view.program)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.view.hasFocus())
+        assertFalse(f.hasPendingCallbacks())
+        f.controller.show(listOf(first, second, third), emptyMap())
+        f.complete()
+        assertEquals(first, f.view.program)
+    }
+
+    @Test
+    fun `updates and resize after focus entry never restore a cancelled automatic selection`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.advance(10_000)
+        assertTrue(f.jobs.runNext())
+        f.focus()
+        f.controller.show(listOf(first, second), mapOf(first.packageName to "Renamed source"))
+        assertEquals(0, f.jobs.pending)
+        f.resize(1280, 700)
+        f.complete()
+        assertEquals(first, f.view.program)
+        assertTrue(f.view.hasFocus())
+        assertEquals(listOf(first.posterUri, second.posterUri, first.posterUri), f.artwork.requests.map { it.uri })
+        f.advance(100_000)
+        assertEquals(0, f.jobs.pending)
+        f.blur()
+        f.advance(9_999)
+        assertEquals(0, f.jobs.pending)
+        f.advance(1)
+        f.complete()
+        assertEquals(second, f.view.program)
+    }
+
+    @Test
+    fun `a failed refresh while focused still rotates to a usable alternative ten seconds after blur`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        val second = f.poster(program(2))
+        f.start(listOf(first, second))
+        f.complete()
+        f.focus()
+        val updated = first.copy(posterUri = "content://posters/broken-replacement")
+        f.controller.show(listOf(updated, second), emptyMap())
+        f.complete()
+        assertEquals(updated, f.view.program)
+        assertTrue(f.view.hasFocus())
+        assertFalse(f.hasPendingCallbacks())
+        f.blur()
+        f.advance(9_999)
+        assertEquals(0, f.jobs.pending)
+        f.advance(1)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(second, f.view.program)
+        f.advance(80_000)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
     private class Fixture {
         val context = RuntimeEnvironment.getApplication()
         val jobs = ManualJobs()
         val artwork = FakeContentArtwork<Bitmap>()
         val sources = FakeContentSourceImages<Bitmap>()
+        val launcher = FakeContentLauncher()
         var duringArtwork: ((FakeContentArtwork.Request, () -> Boolean) -> Unit)? = null
         var duringSource: ((() -> Boolean) -> Unit)? = null
         private val bitmaps = ArrayList<Bitmap>()
@@ -598,6 +1219,7 @@ class HomeFeaturedTest {
         }
         private val graph = object : TestHomeGraph(context) {
             override val jobs = this@Fixture.jobs
+            override val contentLauncher = launcher
             override val contentArtwork = object : ContentArtwork<Bitmap> {
                 override fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Bitmap? {
                     assertTrue("Each decode runs only in its own job", jobs.running)
@@ -661,6 +1283,20 @@ class HomeFeaturedTest {
             body.layout(0, 0, width, height)
             controller.layout()
         }
+        fun focus() {
+            resize(body.width, body.height)
+            // This isolated tree has no ViewRootImpl to leave touch mode on requestFocusFromTouch.
+            view.isFocusableInTouchMode = true
+            assertTrue(view.requestFocusFromTouch())
+            assertTrue(view.hasFocus())
+        }
+        fun blur() {
+            body.isFocusableInTouchMode = true
+            assertTrue(body.requestFocus())
+            assertFalse(view.hasFocus())
+        }
+        fun navigate(direction: Int) = checkNotNull(view.navigate).invoke(direction)
+        fun activate() = checkNotNull(view.activated).invoke()
         fun scroll(y: Int) {
             body.scrollTo(0, y)
             controller.layout()

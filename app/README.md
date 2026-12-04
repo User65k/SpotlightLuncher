@@ -57,6 +57,7 @@ built.
 | `android:name=".LuncherApplication"` | Creates the `AppGraph` that activities get their ports from. |
 | `READ_TV_LISTINGS` | Optional cross-app searchable TV listings on API 26+: requested only by an explicit action in the content settings. Neither HOME status nor this grant exposes non-searchable content. |
 | `INTERNET` | Posters for visible, enabled TV content. No account or tracking service; with both content opt-ins off, the grid and picture library stay offline. |
+| `usesCleartextTraffic="true"` | Published artwork may use plain HTTP, including home media servers. Without this, Android blocks those images before the URI adapter can read them. HTTPS verification, rejection of HTTPS-to-HTTP redirects and all adapter bounds stay in place; the privacy tradeoff is in the [root README](../README.md#watch-next-and-app-channels). |
 | `uses-feature android.software.leanback required=true` | TV-only app. |
 | `uses-feature android.hardware.touchscreen required=false` | Touchscreen is otherwise assumed required, which excludes TVs (e.g. on Google Play). |
 | `android:banner` | The 16:9 image the Android TV launcher shows for an app. |

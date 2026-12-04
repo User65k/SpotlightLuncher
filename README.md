@@ -46,7 +46,7 @@
 
 - [x] Optional Watch Next with source-app and content-type filters (Android 8.0+)
 - [x] App content channels with individual channel toggles and custom ordering (Android 8.0+)
-- [x] A background-loaded slideshow of new Watch Next releases, with app branding and details
+- [x] A Featured row of new releases (filled from Watch Next), with app branding and details, above the app grid
 
 **On the way**
 
@@ -80,10 +80,13 @@ duration. Both features are off by default, and require Android 8.0 or newer wit
 TV listings provider.
 
 With Watch Next's **New** filter enabled, new releases also appear in a slideshow above the app
-grid, with the publishing app's logo and available details. Artwork fades into your wallpaper
-at the left and bottom. Nothing is shown or reserved while the first poster and branding load
-in the background. The slideshow respects the same source filters and hidden apps; its header
-scrolls away as you move down to the content rows.
+grid, with the publishing app's logo and available details. Press **Up** from the first app row
+to focus it, **Left/Right** to browse, and **OK** to open the shown content. **Down** returns to
+the app you left; **Up** reaches settings. It advances every 10 seconds when not focused, without
+taking focus from your apps. Artwork fades into your wallpaper at the left and underneath the
+app grid. Nothing is shown or reserved while the first poster and branding load in the background.
+The slideshow respects the same source filters and hidden apps; its header scrolls away as you
+move down to the content rows.
 
 Only content the source apps publish and make readable can appear. This is not access to a
 streaming service's whole catalog, and some apps publish nothing a third-party launcher can read.
@@ -94,8 +97,10 @@ Posters load asynchronously for visible cards, with accessible local artwork or 
 as a placeholder. Missing, refused or failed artwork keeps that fallback. Remote image requests
 disclose the device's IP address and the requested image URL to the image host. Luncher adds no
 account, analytics or tracking service. Turning off both content features stops these requests;
-the app grid and picture library still work offline. Encrypted HTTPS is supported; devices that
-block cleartext HTTP retain the placeholder for those URLs.
+the app grid and picture library still work offline. HTTPS and plain HTTP artwork are supported,
+including images published by home media servers. HTTP is unencrypted: others on the network
+may read or alter the picture and its URL, including any access parameters the publisher puts
+in it. HTTPS certificate verification stays enabled, and HTTPS-to-HTTP redirects are refused.
 
 TV listings access is requested only from the content settings. Being the default home app does
 not itself grant it. Firmware that does not offer a working permission prompt may need an ADB

@@ -144,7 +144,8 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
         assertEquals(View.VISIBLE, header.visibility)
         assertEquals(1L, checkNotNull(header.program).id)
         assertEquals(2, home.rows().size)
-        assertFalse(header.hasFocusable())
+        assertTrue(header.hasFocusable())
+        assertFalse(header.hasFocus())
         assertEquals(View.LAYOUT_DIRECTION_LTR, body.layoutDirection)
 
         for (alignment in VerticalAlignment.entries) {
@@ -152,13 +153,14 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
             body.requestLayout()
             home.settle()
             val expectedHeight = minOf((220 * home.resources.displayMetrics.density).toInt(), (body.height * .4f).toInt())
-            assertEquals("header height on $screen, $alignment", expectedHeight, header.height)
+            assertEquals("caption height on $screen, $alignment", expectedHeight, header.headerHeight)
+            assertEquals("artwork fills the body on $screen, $alignment", body.height, header.height)
             assertEquals(body.width, header.width)
             assertEquals(0, header.left)
             assertEquals(0, header.top)
-            assertEquals(header.bottom, grid.top)
+            assertEquals(header.headerHeight, grid.top)
             assertEquals(originalHeight - expectedHeight, grid.height)
-            assertEquals(originalHeight, header.height + grid.height)
+            assertEquals(originalHeight, header.headerHeight + grid.height)
             assertEquals(body.height, grid.bottom)
             assertEquals("rows start after the original viewport", body.height, column.top)
             assertEquals(body.width, column.width)
@@ -166,7 +168,8 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
             assertEquals("top bar never changes", originalBar, bounds(bar))
             assertInside(screen, originalBody, "featured header", bounds(header))
             assertInside(screen, originalBody, "remaining grid viewport", bounds(grid))
-            assertApart(screen, "header and grid", bounds(header), bounds(grid))
+            val captions = bounds(header).apply { bottom = top + header.headerHeight }
+            assertApart(screen, "captions and grid", captions, bounds(grid))
             assertCaptionsFit(header)
         }
 
@@ -207,7 +210,7 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
             val caption = slide.findViewById<TextView>(id)
             if (caption.visibility != View.VISIBLE) continue
             assertTrue("caption outside horizontal margins on $screen", caption.left >= side && caption.right <= header.width - side)
-            assertTrue("caption outside header on $screen", caption.top >= 0 && caption.bottom <= header.height)
+            assertTrue("caption outside header on $screen", caption.top >= 0 && caption.bottom <= header.headerHeight)
             assertTrue("caption overlaps previous line on $screen", caption.top >= previousBottom)
             previousBottom = caption.bottom
             val layout = caption.layout
@@ -221,7 +224,8 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
         }
         val logo = slide.findViewById<ImageView>(R.id.home_featured_logo)
         if (logo.visibility == View.VISIBLE) {
-            assertInside(screen, bounds(header), "featured source logo", bounds(logo))
+            val captions = bounds(header).apply { bottom = top + header.headerHeight }
+            assertInside(screen, captions, "featured source logo", bounds(logo))
             val source = slide.findViewById<TextView>(R.id.home_featured_source)
             assertApart(screen, "source logo and name", bounds(logo), bounds(source))
         }

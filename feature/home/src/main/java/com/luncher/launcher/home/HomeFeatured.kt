@@ -6,15 +6,17 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import android.widget.Toast
 import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.LatestRequest
 import kotlin.math.sqrt
 
 /**
- * Owns only the decorative header's image jobs and rotation. The owner supplies already-filtered
- * candidates, and calls [layout] when the constant viewport changes or scrolls. No subscriptions
- * or provider reads live here. A fresh [show] after [start] is the access check's handover.
+ * Owns the featured header's image jobs, navigation, rotation and content action. The owner
+ * supplies already-filtered candidates, and calls [layout] when the constant viewport changes
+ * or scrolls. No subscriptions or provider reads live here. A fresh [show] after [start] is
+ * the access check's handover.
  */
 internal class HomeFeatured(
     private val view: FeaturedContentView,
@@ -28,10 +30,21 @@ internal class HomeFeatured(
         val artwork: Bitmap,
         val logo: Bitmap?,
         val geometry: Int,
+        // A caption update may arrive before these images have been refreshed.
+        val artworkProgram: ContentProgram = program,
     )
 
-    private class Attempt(
+    private data class Selection(
         val program: ContentProgram,
+        val direction: Int = 1,
+        val manual: Boolean = false,
+        val refresh: Boolean = false,
+    ) {
+        val allowedWhileFocused: Boolean get() = manual || refresh
+    }
+
+    private class Attempt(
+        val selection: Selection,
         val sourceName: String,
         val uris: List<String>,
         val width: Int,
@@ -39,6 +52,7 @@ internal class HomeFeatured(
         val logoSize: Int,
         val geometry: Int,
     ) {
+        val program: ContentProgram get() = selection.program
         var next = 0
         var poster: Bitmap? = null
     }
@@ -49,7 +63,7 @@ internal class HomeFeatured(
     private val failed = HashSet<ContentProgram>()
     private var current: Slide? = null
     private var attempt: Attempt? = null
-    private var resume: ContentProgram? = null
+    private var resume: Selection? = null
     private var request: LatestRequest? = null
     private var delivery: Results? = null
     private var viewportWidth = 0
@@ -62,9 +76,44 @@ internal class HomeFeatured(
     private val rotate = Runnable {
         rotationScheduled = false
         layout()
-        if (canWork() && attempt == null) {
+        if (canWork() && !view.hasFocus() && attempt == null) {
             cancelRotation()
             next(current?.program)
+        }
+    }
+
+    init {
+        view.navigate = ::navigate
+        view.activated = ::activate
+        view.focusChanged = ::focusChanged
+    }
+
+    private fun navigate(direction: Int) {
+        if (direction == 0 || !canWork()) return
+        val shown = view.program ?: return
+        val after = attempt?.takeIf { it.selection.manual }?.program ?: shown
+        cancelLoad()
+        cancelRotation()
+        resume = null
+        next(after, if (direction < 0) -1 else 1, manual = true)
+    }
+
+    private fun activate() {
+        if (!started) return
+        val program = view.program ?: return
+        if (!graph.contentLauncher.open(program)) {
+            Toast.makeText(view.context, R.string.home_content_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun focusChanged(focused: Boolean) {
+        if (focused) {
+            cancelRotation()
+            if (attempt?.selection?.allowedWhileFocused == false) cancelLoad()
+            if (resume?.allowedWhileFocused == false) resume = null
+        } else {
+            // A manual selection may still be loading: its completion starts the full interval.
+            scheduleRotation()
         }
     }
 
@@ -92,25 +141,26 @@ internal class HomeFeatured(
 
     fun show(programs: List<ContentProgram>, sourceNames: Map<String, String>) {
         if (!started || (this.programs == programs && names == sourceNames)) return
+        val manual = manualSelection()
         cancelLoad()
         cancelRotation()
-        resume = null
         failed.clear()
-        val removed = this.programs.any { it !in programs }
+        val removed = this.programs.any { old -> programs.none { it.sameProgram(old) } }
         this.programs = programs.toList()
         names = sourceNames.toMap()
+        resume = manual?.let { selection -> matching(selection.program)?.let { selection.copy(program = it) } }
         val shown = current
-        if (shown != null && shown.program !in this.programs) {
+        val updated = shown?.let { matching(it.program) }
+        if (shown != null && updated == null) {
             current = null
             view.clear()
-        } else if (shown != null && (removed || shown.sourceName != sourceName(shown.program))) {
-            // A filtered-out slide may still be the outgoing half of the view's crossfade. Drop
-            // both halves, then restore the allowed complete slide synchronously, with no fade or
-            // intervening frame/layout. Never leave a forbidden poster behind the current one.
-            val kept = shown.copy(sourceName = sourceName(shown.program))
+        } else if (shown != null && updated != null &&
+            (removed || shown.program != updated || shown.sourceName != sourceName(updated))) {
+            // Keep focus and the ready images while captions change or replacement artwork loads.
+            // A removed program may also be the outgoing slide: discard it without another fade.
+            val kept = shown.copy(program = updated, sourceName = sourceName(updated))
             current = kept
-            view.clear()
-            present(kept)
+            present(kept, crossfade = false)
         }
         if (this.programs.isEmpty()) {
             current = null
@@ -126,9 +176,10 @@ internal class HomeFeatured(
         val height = body.height
         val logo = view.resources.getDimensionPixelSize(R.dimen.home_featured_logo_size).coerceIn(1, 512)
         if (width != viewportWidth || height != viewportHeight || logo != logoSize) {
+            val manual = manualSelection()
             cancelLoad()
             cancelRotation()
-            resume = null
+            resume = manual
             failed.clear()
             viewportWidth = width
             viewportHeight = height
@@ -152,20 +203,31 @@ internal class HomeFeatured(
             }
         }
         if (!canWork()) {
-            resume = attempt?.program ?: resume
+            resume = attempt?.selection ?: resume
             cancelLoad()
             cancelRotation()
             return
         }
+        if (view.hasFocus()) {
+            if (attempt?.selection?.allowedWhileFocused == false) cancelLoad()
+            if (resume?.allowedWhileFocused == false) resume = null
+            cancelRotation()
+        }
         if (attempt != null) return
         val deferred = resume
         resume = null
-        if (deferred != null && deferred in programs && deferred !in failed && begin(deferred)) return
+        if (deferred != null && deferred.program in programs) {
+            if (deferred.program in failed || !begin(deferred)) {
+                next(deferred.program, deferred.direction, deferred.manual)
+            }
+            return
+        }
         val shown = current
         if (shown == null) {
             next(null)
-        } else if (shown.geometry != geometry && shown.program !in failed) {
-            if (!begin(shown.program)) next(shown.program)
+        } else if ((shown.geometry != geometry || !shown.program.sameArtwork(shown.artworkProgram)) && shown.program !in failed) {
+            // This refresh keeps the same program under OK, so it may finish while focused.
+            if (!begin(Selection(shown.program, refresh = true))) next(shown.program)
         } else {
             scheduleRotation()
         }
@@ -174,19 +236,28 @@ internal class HomeFeatured(
     private fun canWork() = started && programs.isNotEmpty() && body.scrollY == 0 && artworkWidth > 0 && artworkHeight > 0
 
     /** Tries each alternative at most once per input/geometry revision, never the current slide. */
-    private fun next(after: ContentProgram?) {
-        if (!canWork()) return
-        val start = programs.indexOf(after)
+    private fun next(after: ContentProgram?, direction: Int = 1, manual: Boolean = false) {
+        if (!canWork() || (!manual && view.hasFocus())) return
+        val start = programs.indexOfFirst { it.sameProgram(after) }.takeIf { it >= 0 } ?: if (direction > 0) -1 else 0
         for (offset in 1..programs.size) {
-            val candidate = programs[(start + offset) % programs.size]
-            if (candidate == current?.program || candidate in failed) continue
-            if (begin(candidate)) return
+            val candidate = programs[(start + offset * direction + programs.size) % programs.size]
+            if (candidate in failed) continue
+            if (candidate.sameProgram(current?.program)) {
+                // Repeated keys can return to the shown slide before a pending one is ready.
+                if (manual) {
+                    scheduleRotation()
+                    return
+                }
+                continue
+            }
+            if (begin(Selection(candidate, direction, manual))) return
         }
         // One survivor (or no usable artwork at all): leave no retry/rotation callback behind.
         cancelRotation()
     }
 
-    private fun begin(program: ContentProgram): Boolean {
+    private fun begin(selection: Selection): Boolean {
+        val program = selection.program
         val uris = listOfNotNull(supported(program.posterUri), supported(program.thumbnailUri)).distinct()
         if (uris.isEmpty()) {
             failed.add(program)
@@ -195,7 +266,7 @@ internal class HomeFeatured(
         val results = Results(handler)
         delivery = results
         request = LatestRequest(graph.jobs, JobPriority.FEATURED_ARTWORK, results::post)
-        val loading = Attempt(program, sourceName(program), uris, artworkWidth, artworkHeight, logoSize, geometry)
+        val loading = Attempt(selection, sourceName(program), uris, artworkWidth, artworkHeight, logoSize, geometry)
         attempt = loading
         loadPoster(loading)
         return true
@@ -205,7 +276,7 @@ internal class HomeFeatured(
         if (loading.next == loading.uris.size) {
             failed.add(loading.program)
             cancelLoad()
-            next(loading.program)
+            next(loading.program, loading.selection.direction, loading.selection.manual)
             return
         }
         val uri = loading.uris[loading.next++]
@@ -249,7 +320,8 @@ internal class HomeFeatured(
     /** A job result may arrive just before the tree delivers its layout/scroll notification. */
     private fun accept(loading: Attempt): Boolean {
         if (attempt !== loading) return false
-        if (!canWork() || body.width != viewportWidth || body.height != viewportHeight) {
+        if (!canWork() || body.width != viewportWidth || body.height != viewportHeight ||
+            (!loading.selection.allowedWhileFocused && view.hasFocus())) {
             layout()
             return false
         }
@@ -260,18 +332,36 @@ internal class HomeFeatured(
         val slide = Slide(loading.program, loading.sourceName, checkNotNull(loading.poster), logo, loading.geometry)
         cancelLoad()
         current = slide
-        present(slide)
+        present(slide, crossfade = !loading.selection.refresh)
         scheduleRotation()
     }
 
-    private fun present(slide: Slide) {
-        view.show(slide.program, slide.sourceName, slide.artwork, slide.logo)
+    private fun present(slide: Slide, crossfade: Boolean = true) {
+        view.show(slide.program, slide.sourceName, slide.artwork, slide.logo, crossfade)
     }
+
+    private fun manualSelection() = (attempt?.selection ?: resume)?.takeIf { it.manual }
+
+    private fun matching(program: ContentProgram) = programs.firstOrNull { it.sameProgram(program) }
+
+    private fun ContentProgram.sameProgram(other: ContentProgram?) =
+        other != null && packageName == other.packageName && id == other.id
+
+    private fun ContentProgram.sameArtwork(other: ContentProgram) =
+        posterUri == other.posterUri && thumbnailUri == other.thumbnailUri && logoUri == other.logoUri
 
     private fun sourceName(program: ContentProgram) = names[program.packageName]?.takeIf { it.isNotBlank() } ?: program.packageName
 
+    private fun hasAlternative(): Boolean {
+        for (i in programs.indices) {
+            val program = programs[i]
+            if (!program.sameProgram(current?.program) && program !in failed) return true
+        }
+        return false
+    }
+
     private fun scheduleRotation() {
-        if (!canWork() || attempt != null || rotationScheduled || programs.count { it !in failed } <= 1) return
+        if (!canWork() || view.hasFocus() || current == null || attempt != null || rotationScheduled || !hasAlternative()) return
         rotationScheduled = true
         handler.postDelayed(rotate, ROTATION_MILLIS)
     }
@@ -313,7 +403,7 @@ internal class HomeFeatured(
     }
 
     private companion object {
-        const val ROTATION_MILLIS = 8_000L
+        const val ROTATION_MILLIS = 10_000L
         const val MAX_WIDTH = 1_280
         const val MAX_HEIGHT = 720
         // Below the artwork adapter's 1,048,576-pixel limit, including on unusually dense TVs.

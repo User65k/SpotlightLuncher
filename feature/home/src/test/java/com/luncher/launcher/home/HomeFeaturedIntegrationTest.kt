@@ -3,6 +3,7 @@ package com.luncher.launcher.home
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -17,6 +18,7 @@ import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentSourceImages
 import com.luncher.domain.content.FakeContentArtwork
+import com.luncher.domain.content.FakeContentLauncher
 import com.luncher.domain.content.FakeContentSettings
 import com.luncher.domain.content.FakeContentSourceImages
 import com.luncher.domain.content.FakeTvContent
@@ -43,6 +45,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
 
 /** The real activity owns the header: ports control each catalog, poster and logo delivery. */
@@ -58,6 +61,8 @@ class HomeFeaturedIntegrationTest {
     private val artwork = FakeContentArtwork<Bitmap>()
     private val sources = FakeContentSourceImages<Bitmap>()
     private val arrangements = FakeAppArrangements()
+    private val installed = FakeInstalledApps((1..12).map { app("app%02d".format(it)) } + app("movies") + app("series"))
+    private val launcher = FakeContentLauncher()
     private val enabled = ContentPreferences(watchNextEnabled = true, channelsEnabled = true)
     private var duringPoster: ((() -> Boolean) -> Unit)? = null
     private var duringLogo: ((() -> Boolean) -> Unit)? = null
@@ -75,7 +80,8 @@ class HomeFeaturedIntegrationTest {
         sources.images[source] = bitmap()
         val application = RuntimeEnvironment.getApplication() as HomeTestApplication
         application.graph = object : TestHomeGraph(application) {
-            override val installedApps = FakeInstalledApps((1..12).map { app("app%02d".format(it)) } + app("movies") + app("series"))
+            override val installedApps = installed
+            override val contentLauncher = launcher
             override val appArrangements = arrangements
             override val jobs = this@HomeFeaturedIntegrationTest.jobs
             override val contentSettings = settings
@@ -207,7 +213,9 @@ class HomeFeaturedIntegrationTest {
         val logo = slide.findViewById<ImageView>(R.id.home_featured_logo)
         assertSame(sources.images[source], (logo.drawable as BitmapDrawable).bitmap)
         assertEquals(originalBar, bounds(home.findViewById(R.id.home_top_bar)))
-        assertEquals(body().height, header().height + grid().height)
+        assertEquals(body().height, header().height)
+        assertEquals(header().headerHeight, grid().top)
+        assertEquals(body().height, header().headerHeight + grid().height)
     }
 
     @Test
@@ -230,7 +238,7 @@ class HomeFeaturedIntegrationTest {
         assertNull(header().findViewById<ImageView>(R.id.home_featured_logo).drawable)
     }
 
-    /** Fill the row cap with another app, leaving NEW eligible only for the decorative header. */
+    /** Fill the row cap with another app, leaving NEW eligible only for the featured header. */
     private fun keepRowsIndependentOfFeatured() {
         val continuing = (1L..MAX_PROGRAMS_PER_ROW.toLong()).map {
             program(it, otherSource, WatchNextType.CONTINUE).copy(lastEngagementTime = 1_000)
@@ -372,28 +380,32 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
-    fun `the ready header is decorative and focus goes from grid through rows back to the same tile`() {
+    fun `the ready header is focusable without taking focus and grid and content round trips keep their tile`() {
         content.catalog = content.catalog.copy(channels = listOf(ContentChannel(1, otherSource, "Series",
             listOf(program(200, otherSource, WatchNextType.CONTINUE).copy(watchNextType = null)))))
         ready()
         val bar = home.findViewById<View>(R.id.home_top_bar)
         val originalBar = bounds(bar)
         val height = minOf((220 * home.resources.displayMetrics.density).toInt(), (body().height * .4f).toInt())
-        assertEquals(height, header().height)
+        assertEquals(height, header().headerHeight)
+        assertEquals(body().height, header().height)
         assertEquals(0, header().top)
-        assertEquals(header().bottom, grid().top)
+        assertEquals(header().headerHeight, grid().top)
         assertEquals(body().height, grid().bottom)
         assertEquals(body().height, home.findViewById<View>(R.id.home_content_rows).top)
-        assertFalse(header().hasFocusable())
-        assertFalse(header().isClickable)
-        assertFalse(header().requestFocus())
+        assertTrue(header().hasFocusable())
+        assertTrue(header().isClickable)
+        assertFalse(header().hasFocus())
         val focusables = ArrayList<View>()
-        header().addFocusables(focusables, View.FOCUS_DOWN)
-        assertTrue(focusables.isEmpty())
+        header().addFocusables(focusables, View.FOCUS_DOWN, View.FOCUSABLES_ALL)
+        assertEquals(listOf(header()), focusables)
         val gear = home.findViewById<View>(R.id.home_settings)
         val firstTile = grid().getChildAt(0)
-        firstTile.requestFocus()
-        assertSame(gear, firstTile.focusSearch(View.FOCUS_UP))
+        assertTrue(firstTile.requestFocusFromTouch())
+        assertSame(header(), firstTile.focusSearch(View.FOCUS_UP))
+        assertTrue(header().requestFocus())
+        assertSame(firstTile, header().focusSearch(View.FOCUS_DOWN))
+        assertSame(gear, header().focusSearch(View.FOCUS_UP))
         gear.requestFocus()
         assertSame(grid(), checkNotNull(gear.focusSearch(View.FOCUS_DOWN)).parent)
         val lastTile = grid().getChildAt(grid().childCount - 1)
@@ -417,5 +429,115 @@ class HomeFeaturedIntegrationTest {
         assertEquals(0, body().scrollY)
         assertEquals(originalBar, bounds(bar))
         assertEquals(View.VISIBLE, header().visibility)
+    }
+
+    private fun anotherFeatured(): ContentProgram {
+        val next = program(101, source, WatchNextType.NEW)
+        content.catalog = content.catalog.copy(watchNext = listOf(featured, next))
+        artwork.images[checkNotNull(next.posterUri)] = bitmap()
+        return next
+    }
+
+    private fun focusHeaderFrom(tile: View) {
+        assertTrue(tile.requestFocusFromTouch())
+        assertSame(header(), tile.focusSearch(View.FOCUS_UP))
+        assertTrue(header().requestFocus())
+        assertSame(header(), home.window.decorView.findFocus())
+    }
+
+    @Test
+    fun `manual featured selections update the shown program and activation without leaving the header`() {
+        val next = anotherFeatured()
+        ready()
+        focusHeaderFrom(grid().getChildAt(0))
+        for ((key, expected) in listOf(KeyEvent.KEYCODE_DPAD_RIGHT to next, KeyEvent.KEYCODE_DPAD_LEFT to featured)) {
+            assertTrue(header().dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
+            assertTrue(header().dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
+            step(JobPriority.FEATURED_ARTWORK)
+            step(JobPriority.FEATURED_ARTWORK)
+            assertEquals(expected, header().program)
+            assertEquals("Movies, ${expected.title}", header().contentDescription)
+            assertSame(header(), home.window.decorView.findFocus())
+            assertTrue(header().performClick())
+        }
+        assertEquals(listOf(next, featured), launcher.opened)
+    }
+
+    @Test
+    fun `focus pauses automatic rotation and returning to the grid starts a full ten seconds`() {
+        val next = anotherFeatured()
+        ready()
+        settle()
+        // Initial layout needs frames; pause only once the real activity is laid out.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+        val departed = grid().getChildAt(0)
+        focusHeaderFrom(departed)
+        val requests = artwork.requests.size
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
+        assertEquals(featured, header().program)
+        assertEquals(requests, artwork.requests.size)
+        assertEquals(0, jobs.pending)
+        assertSame(header(), home.window.decorView.findFocus())
+
+        assertSame(departed, header().focusSearch(View.FOCUS_DOWN))
+        assertTrue(departed.requestFocus())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(9_999))
+        assertEquals(featured, header().program)
+        assertEquals(0, jobs.pending)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
+        step(JobPriority.FEATURED_ARTWORK)
+        step(JobPriority.FEATURED_ARTWORK)
+        assertEquals(next, header().program)
+        assertSame(departed, home.window.decorView.findFocus())
+    }
+
+    @Test
+    fun `refreshing apps while the header is focused keeps its focus and departed app`() {
+        ready()
+        val departed = grid().getChildAt(1) as AppTileView
+        focusHeaderFrom(departed)
+        installed.apps = installed.apps + app("another")
+        settle()
+        assertSame(header(), home.window.decorView.findFocus())
+        assertEquals(featured, header().program)
+        val returned = header().focusSearch(View.FOCUS_DOWN) as AppTileView
+        assertEquals(departed.app.launchable, returned.app.launchable)
+        assertTrue(returned.requestFocus())
+        assertEquals(0, body().scrollY)
+    }
+
+    @Test
+    fun `filtering a focused header returns to the departed tile even when content rows do not change`() {
+        keepRowsIndependentOfFeatured()
+        ready()
+        val departed = grid().getChildAt(1)
+        val row = rows().single()
+        focusHeaderFrom(departed)
+        settings.save(enabled.copy(watchNextTypes = WatchNextType.entries.toSet() - WatchNextType.NEW))
+        assertSame(departed, home.window.decorView.findFocus())
+        assertSame(row, rows().single())
+        idle()
+        assertNoHeaderSpace()
+        settle()
+        assertSame(departed, home.window.decorView.findFocus())
+        assertEquals(0, body().scrollY)
+    }
+
+    @Test
+    fun `filtering a focused header after its departed app was removed returns to a remaining grid tile`() {
+        ready()
+        val departed = grid().getChildAt(1) as AppTileView
+        focusHeaderFrom(departed)
+        installed.apps = installed.apps.filterNot { it.launchable == departed.app.launchable }
+        settle()
+        assertSame(header(), home.window.decorView.findFocus())
+        settings.save(enabled.copy(disabledWatchNextSources = setOf(source)))
+        idle()
+        assertNoHeaderSpace()
+        val focused = home.window.decorView.findFocus() as AppTileView
+        assertSame(grid(), focused.parent)
+        assertTrue(focused.app.launchable != departed.app.launchable)
+        assertEquals(0, body().scrollY)
     }
 }

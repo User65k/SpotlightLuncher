@@ -28,8 +28,9 @@ import com.luncher.launcher.ui.screenSize
  *
  * D-pad focus goes where the layout's [TileFocus] says, a rule of :domain: Android's own search
  * would go to the nearest view that way anywhere, past the end of a row to another row or to the
- * top bar, and pick one of two tiles as near by itself. Only Up out of the first row is left to
- * Android's search, which finds the top bar. [requestChildFocus] then scrolls to the focused tile.
+ * top bar, and pick one of two tiles as near by itself. Up out of the first row reaches a ready
+ * slideshow through [aboveGrid], otherwise Android finds the top bar. [requestChildFocus] then
+ * scrolls to the focused tile.
  * Padding is the TV's overscan margin, and leaves room for the focused tile's zoom.
  */
 internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(context, attrs) {
@@ -39,6 +40,9 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
 
     /** Optional content below the grid; null keeps every existing edge unchanged. */
     var belowGrid: ((View) -> View?)? = null
+
+    /** A ready slideshow above the grid; null leaves Up to the top bar. */
+    var aboveGrid: ((View) -> View?)? = null
 
     /** What every tile draws with: give it to each new tile. */
     val paints = TilePaints(context)
@@ -207,6 +211,12 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
                     }
                 }
                 return getChildAt(it)
+            }
+            if (arrow == Direction.UP && (focused as? AppTileView)?.held != true) {
+                aboveGrid?.invoke(focused)?.let { next ->
+                    tileFocus.forget()
+                    return next
+                }
             }
         }
         return super.focusSearch(focused, direction)

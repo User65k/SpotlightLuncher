@@ -4,11 +4,21 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import com.luncher.domain.apps.FakeAppImages
+import com.luncher.domain.apps.FakeInstalledApps
+import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.FakeContentArtwork
+import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeTvContent
+import com.luncher.domain.content.WatchNextType
 import com.luncher.launcher.testing.TV_1080P
 import com.luncher.launcher.testing.TV_SCREENS_IN_EVERY_LANGUAGE
 import org.junit.Assert.assertEquals
@@ -19,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -92,7 +103,8 @@ class FeaturedContentViewTest {
             val viewport = (viewportDp * density).toInt()
             FeaturedSamples.layout(view, viewport = viewport)
             assertEquals(1920, view.measuredWidth)
-            assertEquals(minOf((220 * density).toInt(), (viewport * .4f).toInt()), view.measuredHeight)
+            assertEquals(minOf((220 * density).toInt(), (viewport * .4f).toInt()), view.headerHeight)
+            assertEquals(viewport, view.measuredHeight)
             assertEquals((1920 * .7f).toInt(), view.artworkWidth)
             assertEquals(view.measuredHeight, view.artworkHeight)
             assertEquals(View.GONE, view.visibility)
@@ -135,7 +147,9 @@ class FeaturedContentViewTest {
                 renderedLogo.recycle()
             }
             assertCaptionsFit(view)
-            assertFalse(view.hasFocusable())
+            assertTrue(view.hasFocusable())
+            assertTrue(view.isClickable)
+            assertEquals("Orbit TV, Beyond the Blue, A new horizon", view.contentDescription)
         } finally {
             view.clear()
             poster.recycle()
@@ -195,6 +209,99 @@ class FeaturedContentViewTest {
             }
         } finally {
             view.clear()
+            poster.recycle()
+        }
+    }
+
+    @Test
+    fun `arrows request previous and next and OK activates once on release`() {
+        val view = view()
+        val poster = solid(Color.BLUE)
+        val moves = ArrayList<Int>()
+        var opened = 0
+        view.navigate = { moves.add(it) }
+        view.activated = { opened++ }
+        try {
+            view.show(FeaturedSamples.program, "Orbit TV", poster, null)
+            FeaturedSamples.layout(view)
+            view.isFocusableInTouchMode = true
+            assertTrue(view.requestFocusFromTouch())
+            for (key in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
+                assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
+            }
+            assertEquals(listOf(-1, 1), moves)
+            assertEquals(view, view.focusSearch(View.FOCUS_LEFT))
+            assertEquals(view, view.focusSearch(View.FOCUS_RIGHT))
+            assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)))
+            assertEquals(0, opened)
+            assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+            assertEquals(1, opened)
+        } finally {
+            view.clear()
+            poster.recycle()
+        }
+    }
+
+    @Test
+    fun `artwork feathers behind the grid above wallpaper without being cut by grid scrolling`() {
+        // The real activity needs Choreographer to deliver its first layout.
+        ShadowChoreographer.setPaused(false)
+        val application = RuntimeEnvironment.getApplication() as HomeTestApplication
+        val poster = solid(Color.WHITE)
+        val program = FeaturedSamples.program.copy(posterUri = "content://sample/poster", watchNextType = WatchNextType.NEW)
+        val graph = object : TestHomeGraph(application) {
+            override val installedApps = FakeInstalledApps((1..30).map { app("app%02d".format(it)) })
+            override val contentSettings = FakeContentSettings(ContentPreferences(watchNextEnabled = true))
+            override val tvContent = FakeTvContent(ContentCatalog(watchNext = listOf(program)))
+            override val contentArtwork = FakeContentArtwork(mutableMapOf(checkNotNull(program.posterUri) to poster))
+            override val appImages = FakeAppImages<Bitmap> { _, _, width, height ->
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+            }
+        }
+        application.graph = graph
+        val controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
+        try {
+            repeat(5) { graph.jobs.runAll(); shadowOf(Looper.getMainLooper()).idle() }
+            val home = controller.get()
+            val body = home.findViewById<HomeBody>(R.id.home_body)
+            val grid = home.findViewById<AppTilesView>(R.id.home_apps)
+            val header = home.findViewById<FeaturedContentView>(R.id.home_featured)
+            grid.getChildAt(0).requestFocusFromTouch()
+            advance(1_000)
+            grid.computeScroll()
+            body.computeScroll()
+            home.findViewById<View>(R.id.home_settings).requestFocus()
+            assertEquals(0, grid.scrollY)
+            assertEquals(0, body.scrollY)
+            assertEquals(body.height, header.height)
+            assertEquals(header.headerHeight, grid.top)
+            val before = render(body, Color.MAGENTA)
+            grid.scrollTo(0, 120)
+            val after = render(body, Color.MAGENTA)
+            try {
+                val x = body.width - 4 // In the overscan margin, clear of tiles and text.
+                val y = body.height * 85 / 100
+                assertTrue(y > grid.top)
+                val feather = before.getPixel(x, y)
+                assertEquals(255, Color.red(feather))
+                assertEquals(255, Color.blue(feather))
+                assertTrue("The poster must still contribute below the grid's top", Color.green(feather) in 1..254)
+                assertTrue("The bottom of the feather must reveal the wallpaper",
+                    Color.green(before.getPixel(x, body.height - 1)) <= 3)
+                for (line in grid.top until body.height) {
+                    assertEquals("Scrolling tiles must not move or clip the feather at $line",
+                        before.getPixel(x, line), after.getPixel(x, line))
+                }
+                val tile = grid.getChildAt(0)
+                assertEquals("The grid must be drawn above the featured artwork", Color.BLUE,
+                    before.getPixel(grid.left + tile.left + tile.width / 2, grid.top + tile.top + tile.height / 2))
+            } finally {
+                before.recycle()
+                after.recycle()
+            }
+        } finally {
+            controller.pause().stop().destroy()
             poster.recycle()
         }
     }
@@ -327,7 +434,7 @@ class FeaturedContentViewTest {
             val text = slide.findViewById<TextView>(id)
             if (text.visibility != View.VISIBLE) continue
             assertTrue("${text.text}: caption outside side margins", text.left >= side && text.right <= view.width - side)
-            assertTrue("${text.text}: caption above/below header", text.top >= 0 && text.bottom <= view.height)
+            assertTrue("${text.text}: caption above/below header", text.top >= 0 && text.bottom <= view.headerHeight)
             assertTrue("${text.text}: caption overlaps previous line", text.top >= previousBottom)
             previousBottom = text.bottom
             val layout = text.layout

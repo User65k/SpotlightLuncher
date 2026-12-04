@@ -136,6 +136,7 @@ class HomeActivity : Activity() {
         body.scrolled = { scroll -> empty.visibility = if (shown?.isEmpty() == true && scroll == 0) View.VISIBLE else View.GONE }
         content = HomeContent(body, findViewById(R.id.home_content_rows), settingsEntry, graph)
         tiles.belowGrid = { from -> if (move.active) null else body.leaveGrid(from) }
+        tiles.aboveGrid = { from -> if (move.active) null else body.aboveGrid(from) }
         topBar.below = body::belowTopBar
         wallpaper = HomeWallpaper(this, graph.wallpaper, ::showOnPicture) { tiles.frost = it }
         working = HomeWorking(this, graph.wallpaper, tileImages)

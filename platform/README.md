@@ -241,7 +241,9 @@ forbidden target returns false.
 ### Artwork
 
 `UriContentArtwork` accepts `content:` and `android.resource:` streams, or HTTP(S) under the
-app's network security policy (`:app` declares `INTERNET`). No `file:` or other schemes, URL
+app's network security policy (`:app` declares `INTERNET` and permits plain HTTP for publishers
+such as home media servers). HTTP is unencrypted; this does not disable HTTPS verification or
+allow an HTTPS-to-HTTP redirect. No `file:` or other schemes, URL
 credentials, HTTPS-to-HTTP redirects, prefetch, disk cache, cookies added by the adapter, or URL
 logging. A cached image can be returned on main; a cache miss there does no I/O. The in-memory
 LRU holds at most 8 MiB, keyed by URI and display size. Eviction does not recycle an image a view
@@ -262,7 +264,10 @@ before allocation. A stoppable stream cancels decoding at its next read. The res
 into an ARGB_8888 bitmap at the requested display size, preserving aspect ratio with transparent
 bars; the intermediate bitmap is recycled. Invalid sources and failures return null. These
 listings' small images do not use the picture library's file-based orientation or working-copy
-pipeline, and leave no files to accumulate.
+pipeline, and leave no files to accumulate. `:app`'s `ContentArtworkPolicyTest` guards the merged
+manifest's HTTP opt-in; its instrumented `ContentArtworkTest` decodes a bounded loopback HTTP
+poster through the real adapter and Android network policy, without another app or network
+service. Injected JVM HTTP connections alone cannot detect Android refusing cleartext traffic.
 
 `PackageManagerContentSourceImages` loads the publishing application's logo, falling back to
 its icon if the logo is missing or broken. It does not use a launcher's activity banner or the

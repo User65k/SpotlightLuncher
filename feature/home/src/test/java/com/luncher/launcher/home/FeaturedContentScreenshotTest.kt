@@ -36,7 +36,12 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "en-rUS-$TV_1080P")
 class FeaturedContentScreenshotTest {
     @Test
-    fun homeScreenWithFeaturedNewRelease() {
+    fun homeScreenWithFeaturedNewRelease() = homeScreen(featuredFocused = false)
+
+    @Test
+    fun homeScreenWithFeaturedFocused() = homeScreen(featuredFocused = true)
+
+    private fun homeScreen(featuredFocused: Boolean) {
         val application = RuntimeEnvironment.getApplication() as HomeTestApplication
         val poster = FeaturedSamples.poster()
         val logo = FeaturedSamples.logo()
@@ -55,7 +60,14 @@ class FeaturedContentScreenshotTest {
                 graph.jobs.runAll()
                 shadowOf(Looper.getMainLooper()).idle()
             }
-            controller.get().window.decorView.captureFocused("src/test/screenshots/home/home_screen_featured.png")
+            val home = controller.get()
+            if (featuredFocused) {
+                val tile = home.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0)
+                tile.requestFocusFromTouch()
+                checkNotNull(tile.focusSearch(View.FOCUS_UP)).requestFocus()
+            }
+            val file = if (featuredFocused) "home_screen_featured_focused.png" else "home_screen_featured.png"
+            home.window.decorView.captureFocused("src/test/screenshots/home/$file")
         } finally {
             controller.pause().stop().destroy()
             poster.recycle()

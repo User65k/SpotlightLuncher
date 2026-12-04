@@ -19,8 +19,9 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
     private lateinit var tiles: AppTilesView
     private lateinit var rows: LinearLayout
     private var gridFocus: LaunchableApp? = null
+    private var featuredFocus: LaunchableApp? = null
 
-    val contentHasFocus: Boolean get() = rows.hasFocus()
+    val contentHasFocus: Boolean get() = rows.hasFocus() || featured.hasFocus()
     var scrolled: ((Int) -> Unit)? = null
 
     override fun onFinishInflate() {
@@ -45,6 +46,25 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         return first.cardAt(0)
     }
 
+    /** Up only from the first app row, never while an app is held for moving. */
+    fun aboveGrid(from: View): View? {
+        if (!featured.isShown || !featured.isFocusable) return null
+        featuredFocus = (from as AppTileView).app.launchable
+        return featured
+    }
+
+    override fun focusSearch(focused: View, direction: Int): View? {
+        if (focused === featured && direction == FOCUS_UP) return rootView.findViewById(R.id.home_settings)
+        if (focused === featured && direction == FOCUS_DOWN) {
+            for (i in 0 until tiles.childCount) {
+                val tile = tiles.getChildAt(i) as AppTileView
+                if (tile.app.launchable == featuredFocus) return tile
+            }
+            return tiles.getChildAt(0) ?: firstCard() ?: rootView.findViewById(R.id.home_settings)
+        }
+        return super.focusSearch(focused, direction)
+    }
+
     private fun firstCard(): View? = (rows.getChildAt(0) as? ContentRowView)?.cardAt(0)
 
     /** Keep Android's grid choice, but never let Down from the bar skip the grid for content. */
@@ -60,15 +80,15 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         if (featured.visibility != GONE) {
             featured.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
         }
-        val headerHeight = if (featured.visibility == GONE) 0 else featured.measuredHeight
+        val headerHeight = if (featured.visibility == GONE) 0 else featured.headerHeight
         tiles.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height - headerHeight, MeasureSpec.EXACTLY))
         rows.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         setMeasuredDimension(width, height)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val headerHeight = if (featured.visibility == GONE) 0 else featured.measuredHeight
-        featured.layout(0, 0, width, headerHeight)
+        val headerHeight = if (featured.visibility == GONE) 0 else featured.headerHeight
+        featured.layout(0, 0, width, if (headerHeight == 0) 0 else height)
         tiles.layout(0, headerHeight, width, height)
         rows.layout(0, height, width, height + rows.measuredHeight)
         scroller.forceFinished(true)
@@ -83,7 +103,7 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
     }
 
     private fun showFocus(focused: View, animate: Boolean) {
-        val target = if (tiles.hasFocus()) {
+        val target = if (tiles.hasFocus() || featured.hasFocus()) {
             0
         } else {
             // Show the whole row when possible: its heading, the zoom, and the overscan margin.

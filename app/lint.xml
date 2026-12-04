@@ -10,6 +10,12 @@
         <ignore path="src/debug/res/drawable/banner.xml" />
     </issue>
 
+    <!-- API 22 already permits HTTP. From API 23 on this flag lets the artwork adapter read
+         published HTTP images, so ignoring it on API 22 keeps the intended behavior. -->
+    <issue id="UnusedAttribute">
+        <ignore path="src/main/AndroidManifest.xml" regexp="Attribute usesCleartextTraffic .*" />
+    </issue>
+
     <!-- A monochrome icon is for themed icons, which phone launchers draw; Luncher is TV-only. -->
     <issue id="MonochromeLauncherIcon" severity="ignore" />
 </lint>

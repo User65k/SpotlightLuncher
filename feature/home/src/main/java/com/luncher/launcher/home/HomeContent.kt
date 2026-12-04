@@ -100,6 +100,7 @@ internal class HomeContent(
 
     fun accent(color: Int) {
         accent = color
+        body.findViewById<FeaturedContentView>(R.id.home_featured).accent = color
         for (row in views) for (card in row.cards) card.accent(color)
     }
 
