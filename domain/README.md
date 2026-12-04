@@ -211,6 +211,16 @@ removes duplicates and omits empty rows. Watch Next comes first, most recently e
 order, then source name and id for new channels, their cards by descending published weight. At most 12 rows and 20 cards per row
 bound the rendered catalog. Models may hold more: the adapter also bounds what it reads.
 
+`contentArtworkUris(catalog, preferences, excludedPackages)` unions every nonblank poster,
+thumbnail and logo URI still named by eligible programs. It applies the same source, type,
+channel-ownership, override, hidden-package and local-dismissal rules, but no row, card or
+Featured selection limits. A URI shared by programs or feeds remains until none of their
+eligible programs names it. Once a catalog is current, consumers call
+`ContentArtwork.retain(uris, stopped)` in `Jobs` to prune memory and disk artwork; an initial
+empty catalog while a restart's first read is pending must not clear the persistent cache.
+Retention does not load or prefetch artwork. `FakeContentArtwork.retained` records independent
+sets without deleting the fake's reusable `images` fixtures.
+
 `featuredPrograms` selects up to ten NEW Watch Next entries while Watch Next and its NEW
 type are enabled, in descending engagement time then id. Independently, enabled app channels
 append at most four eligible entries each, in saved channel order (package and id for new

@@ -69,7 +69,9 @@ Have an idea? Suggest it in the [issues](https://github.com/CVasilakis/luncher/i
 
 The home screen shows your favorites instead of the full app grid. With no favorites, **Apps**
 opens the grid. Hold **OK** on an app in the grid and choose **Add to favorites** to add a shortcut;
-the app stays in the grid.
+the app stays in the grid. **PROG_RED** (the red button) on a grid app toggles its favorite status.
+Press **INFO** on a favorite or grid app to open its app details in the device's settings, the
+same as **App info** in its long-press menu.
 
 Hold **OK** on a favorite to **Move** it or **Remove from favorites**. While moving, **Left/Right**
 reorders the line and **Up/Down** moves the app between the two lines. **OK** or **Back** saves the
@@ -78,9 +80,9 @@ arrangement. An empty second line is hidden except while moving. Long lines scro
 At the leftmost favorite of either line, press **Left** to slide in the grid; **Right** at the
 rightmost favorite also opens it. The grid focuses the matching row's opposite edge (or its top
 row if there is no second row). **Back**, or **Left/Right** past a grid row's edge, returns to the
-favorite you left, and **Home** returns
-to the favorites page. Favorites and the grid keep separate orders. Removing a favorite does not
-hide or uninstall its app.
+favorite you left. From anywhere—including content rows, menus and settings—**Home** returns
+to the startup view, focused on the first favorite (or **Apps** when there are none).
+Favorites and the grid keep separate orders. Removing a favorite does not hide or uninstall its app.
 
 ## Watch Next and app channels
 
@@ -136,7 +138,11 @@ Selecting a card opens its publishing app, which handles playback, sign-in and s
 Hiding an app also hides its published cards.
 
 Posters load asynchronously for visible cards, with accessible local artwork or the app's image
-as a placeholder. Missing, refused or failed artwork keeps that fallback. Remote image requests
+as a placeholder. Watch Next, channel and Featured artwork is cached locally across app restarts,
+shared wherever the same image is used. Images no longer published or belonging only to disabled
+channels or filtered-out content are removed after the listings refresh. The disk cache is limited
+to 64 MiB; older images can be evicted to make room, and Android may reclaim the cache.
+Missing, refused or failed artwork keeps the fallback. Remote image requests
 disclose the device's IP address and the requested image URL to the image host. Luncher adds no
 account, analytics or tracking service. Turning off both content features stops these requests;
 the app grid and picture library still work offline. HTTPS and plain HTTP artwork are supported,

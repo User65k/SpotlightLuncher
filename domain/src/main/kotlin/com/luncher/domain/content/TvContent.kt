@@ -68,6 +68,13 @@ interface TvContent {
  */
 interface ContentArtwork<Image> {
     fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Image?
+
+    /**
+     * Forgets cached artwork no eligible published program names any more, in a cancellable job.
+     * Supply the full current catalog's [contentArtworkUris], not just the visible rows or slides.
+     * Do not prune against an initial empty catalog while its first read is still pending.
+     */
+    fun retain(uris: Set<String>, stopped: () -> Boolean)
 }
 
 /** Loads a publisher's application logo, or its icon, fitted within a square of the requested size in a cancellable job. */

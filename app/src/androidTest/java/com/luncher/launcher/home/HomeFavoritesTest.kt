@@ -63,6 +63,7 @@ import org.hamcrest.TypeSafeMatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -482,6 +483,10 @@ class HomeFavoritesTest {
             waitUntil(withId(R.id.home_move_title), isDisplayed())
             waitForGrid(held)
 
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitForGrid(held)
+            waitUntil(withId(R.id.home_move_title), isDisplayed())
+            scenario.assertSaved(listOf("app12"))
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
             waitForRows(R.id.home_apps, crossed)
             waitForGrid(held)
@@ -504,6 +509,103 @@ class HomeFavoritesTest {
             }
             pressBackUnconditionally()
             waitForFavoritesPage("App12")
+        }
+    }
+
+    @Test
+    fun redOnAGridApp_togglesSavedMembershipInEitherLine_withoutMovingFocusOrChangingGridOrder() {
+        launchWith(first = listOf("music", "games"), second = listOf("movies")).use { scenario ->
+            waitForFavoritesPage("Music")
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForGrid("Music")
+            var rows = emptyList<List<String>>()
+            scenario.onActivity { rows = tileRows(it.findViewById(R.id.home_apps)) }
+
+            fun toggle(label: String, first: List<String>, second: List<String> = emptyList()) {
+                lateinit var focused: View
+                var focusLosses = 0
+                val changed = ViewTreeObserver.OnGlobalFocusChangeListener { previous, next ->
+                    if (previous === focused && next !== focused) focusLosses++
+                }
+                scenario.onActivity { activity ->
+                    focused = checkNotNull(activity.currentFocus)
+                    activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener(changed)
+                }
+                try {
+                    press(KeyEvent.KEYCODE_PROG_RED)
+                    waitForGrid(label)
+                    waitForRows(R.id.home_apps, rows)
+                    scenario.assertSaved(first, second)
+                    scenario.onActivity { activity ->
+                        assertSame("Red must keep the same grid tile focused", focused, activity.currentFocus)
+                        assertEquals("Red must not briefly move focus elsewhere", 0, focusLosses)
+                    }
+                } finally {
+                    scenario.onActivity { it.window.decorView.viewTreeObserver.removeOnGlobalFocusChangeListener(changed) }
+                }
+            }
+
+            toggle("Music", listOf("games"), listOf("movies"))
+            toggle("Music", listOf("games", "music"), listOf("movies"))
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForGrid("Movies")
+            toggle("Movies", listOf("games", "music"))
+            toggle("Movies", listOf("games", "music", "movies"))
+
+            pressBackUnconditionally()
+            waitForFavoritesPage("Music")
+            waitForLines(listOf("Games", "Music", "Movies"))
+        }
+    }
+
+    @Test
+    fun redOnTheLastGridFavorite_keepsTheGridFocused_andBackReturnsToAppsUntilOneIsAdded() {
+        launchWith(first = listOf("music")).use { scenario ->
+            waitForFavoritesPage("Music")
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForGrid("Music")
+
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitForGrid("Music")
+            scenario.assertSaved(emptyList())
+            pressBackUnconditionally()
+            waitForFavoritesPage()
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitForFavoritesPage()
+            scenario.assertSaved(emptyList())
+
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForGrid("Games")
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitForGrid("Games")
+            scenario.assertSaved(listOf("games"))
+            pressBackUnconditionally()
+            waitForFavoritesPage("Games")
+        }
+    }
+
+    @Test
+    fun redOnFavoritesOrTheSettingsEntry_doesNotChangeSavedMembershipOrOpenTheGrid() {
+        launchWith(first = listOf("games"), second = listOf("movies", "music")).use { scenario ->
+            waitForFavoritesPage("Games")
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitForFavoritesPage("Games")
+            scenario.assertSaved(listOf("games"), listOf("movies", "music"))
+
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForFavorite("Movies")
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitForFavoritesPage("Movies")
+            scenario.assertSaved(listOf("games"), listOf("movies", "music"))
+
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForFavorite("Games")
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitUntil(withId(R.id.home_settings), hasFocus())
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitUntil(withId(R.id.home_settings), hasFocus())
+            waitUntil(withId(R.id.home_apps), withEffectiveVisibility(Visibility.INVISIBLE))
+            scenario.assertSaved(listOf("games"), listOf("movies", "music"))
         }
     }
 
@@ -572,6 +674,10 @@ class HomeFavoritesTest {
             waitForFavorite("Games")
             waitForEmptySecondLine(present = true)
 
+            press(KeyEvent.KEYCODE_PROG_RED)
+            waitForFavorite("Games")
+            waitUntil(withId(R.id.home_move_title), isDisplayed())
+            scenario.assertSaved(listOf("games", "movies"))
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForLines(listOf("Movies"), listOf("Games"))
             waitForFavorite("Games")

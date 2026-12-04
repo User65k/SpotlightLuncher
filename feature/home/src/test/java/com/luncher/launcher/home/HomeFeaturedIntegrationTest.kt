@@ -103,6 +103,10 @@ class HomeFeaturedIntegrationTest {
                     // Deliberately return a bitmap even if a running job was cancelled.
                     return artwork.load(uri, width, height) { false }
                 }
+                override fun retain(uris: Set<String>, stopped: () -> Boolean) {
+                    assertTrue("cache retention must be a job", jobs.running)
+                    artwork.retain(uris, stopped)
+                }
             }
             override val contentSourceImages = object : ContentSourceImages<Bitmap> {
                 override fun load(packageName: String, size: Int, stopped: () -> Boolean): Bitmap? {
@@ -149,6 +153,13 @@ class HomeFeaturedIntegrationTest {
         assertEquals(listOf(priority), jobs.pendingPriorities())
         assertTrue(jobs.runNext())
         idle()
+        if (priority == JobPriority.CONTENT && JobPriority.CONTENT in jobs.pendingPriorities()) {
+            // A delivered catalog queues its cache sweep ahead of decorative image work.
+            val reads = content.reads
+            assertTrue(jobs.runNext())
+            idle()
+            assertEquals("the extra job is retention, not another provider read", reads, content.reads)
+        }
     }
 
     private fun ready(preferences: ContentPreferences = enabled, expected: ContentProgram = featured) {
@@ -247,6 +258,11 @@ class HomeFeaturedIntegrationTest {
         assertNoHeaderSpace()
         assertEquals(0, content.reads)
         assertEquals(0, content.listenerCount)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(artwork.retained.isEmpty())
+        jobs.runAll()
+        idle()
+        assertEquals(listOf(emptySet<String>()), artwork.retained)
         assertEquals(0, jobs.pending)
         assertTrue(artwork.requests.isEmpty())
         assertTrue(sources.requests.isEmpty())
@@ -336,6 +352,25 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
+    fun `Featured filtering prunes its URI without losing eligible artwork outside the slideshow or visible rows`() {
+        keepRowsIndependentOfFeatured()
+        ready()
+        val all = content.catalog.watchNext.map { checkNotNull(it.posterUri) }.toSet()
+        assertEquals(listOf(all), artwork.retained)
+        val previousRows = rows()
+        settings.save(enabled.copy(watchNextTypes = WatchNextType.entries.toSet() - WatchNextType.NEW))
+        assertEquals(View.GONE, header().visibility)
+        assertSame(previousRows.single(), rows().single())
+        assertEquals(listOf(all), artwork.retained)
+        val reads = content.reads
+        assertTrue(jobs.runNext())
+        assertEquals("filter cleanup precedes the fresh provider read", reads, content.reads)
+        assertEquals(all - checkNotNull(featured.posterUri), artwork.retained.last())
+        settle()
+        assertEquals(2, artwork.retained.size)
+    }
+
+    @Test
     fun `turning off NEW clears the header immediately even when the rendered rows are unchanged`() {
         keepRowsIndependentOfFeatured()
         ready()
@@ -385,6 +420,10 @@ class HomeFeaturedIntegrationTest {
         idle()
         assertNoHeaderSpace()
         assertEquals(0, content.listenerCount)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        jobs.runAll()
+        idle()
+        assertEquals(emptySet<String>(), artwork.retained.last())
         assertEquals(0, jobs.pending)
     }
 

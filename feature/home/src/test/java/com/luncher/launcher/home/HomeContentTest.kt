@@ -25,6 +25,7 @@ import com.luncher.domain.content.ContentChannel
 import com.luncher.domain.content.ContentLauncher
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.FakeContentArtwork
 import com.luncher.domain.content.FakeContentSettings
 import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.content.TvContent
@@ -80,6 +81,8 @@ class HomeContentTest {
     private val listeners = mutableListOf<() -> Unit>()
     private val loaded = mutableListOf<String>()
     private val artwork = mutableMapOf<String, Bitmap>()
+    private val artworkCache = FakeContentArtwork(artwork)
+    private var duringRetention: ((() -> Boolean) -> Unit)? = null
     private var duringRead: ((() -> Boolean) -> Unit)? = null
     private var duringArtwork: ((() -> Boolean) -> Unit)? = null
     private var opened: ContentProgram? = null
@@ -129,10 +132,15 @@ class HomeContentTest {
             override val contentArtwork = object : ContentArtwork<Bitmap> {
                 override fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Bitmap? {
                     assertTrue("decodes must be jobs", jobs.running)
-                    assertTrue(width in 1..400 && height in 1..250)
+                    assertTrue(width in 1..2_048 && height in 1..2_048 && width.toLong() * height <= 1_048_576)
                     loaded += uri
                     duringArtwork?.invoke(stopped)
                     return artwork[uri]
+                }
+                override fun retain(uris: Set<String>, stopped: () -> Boolean) {
+                    assertTrue("cache retention must be a job", jobs.running)
+                    duringRetention?.invoke(stopped)
+                    artworkCache.retain(uris, stopped)
                 }
             }
             override val contentLauncher = object : ContentLauncher {
@@ -236,6 +244,288 @@ class HomeContentTest {
         home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
         home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
         idle()
+    }
+
+    @Test
+    fun `first enabled start waits for the delivered catalog before queuing any cache cleanup`() {
+        val uri = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        enable()
+        val controller = start()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(artworkCache.retained.isEmpty())
+        assertTrue(jobs.runNext())
+        assertTrue("a read not yet delivered is not a current catalog", artworkCache.retained.isEmpty())
+        assertEquals(0, jobs.pending)
+        idle()
+        assertTrue("delivery only queues the disk work", artworkCache.retained.isEmpty())
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(jobs.runNext())
+        idle()
+        assertEquals(listOf(setOf(uri)), artworkCache.retained)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `restart never prunes against retained metadata before the fresh read completes`() {
+        val previous = "content://posters/previous"
+        val current = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = previous)))
+        enable()
+        val controller = start()
+        settle()
+        assertEquals(listOf(setOf(previous)), artworkCache.retained)
+        controller.pause().stop()
+        catalog = ContentCatalog(watchNext = listOf(program(2).copy(posterUri = current)))
+        settings.save(settings.read().copy(watchNextTypes = setOf(WatchNextType.CONTINUE)))
+        assertEquals(0, jobs.pending)
+        controller.restart().start().resume()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertEquals(listOf(setOf(previous)), artworkCache.retained)
+        assertTrue(jobs.runNext())
+        assertEquals(listOf(setOf(previous)), artworkCache.retained)
+        idle()
+        assertEquals(listOf(setOf(previous)), artworkCache.retained)
+        assertTrue(jobs.runNext())
+        idle()
+        assertEquals(listOf(setOf(previous), setOf(current)), artworkCache.retained)
+        controller.pause().stop().restart().start().resume()
+        settle()
+        assertEquals("an unchanged fresh catalog needs no repeated sweep", listOf(setOf(previous), setOf(current)), artworkCache.retained)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `disabling both feeds while stopped cleans the cache on return even without a loaded catalog`() {
+        enable()
+        val controller = start()
+        controller.pause().stop()
+        settings.save(ContentPreferences())
+        idle()
+        assertTrue(artworkCache.retained.isEmpty())
+        assertEquals(0, jobs.pending)
+        assertEquals(0, reads)
+        controller.restart().start().resume()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertEquals(0, reads)
+        assertTrue(listeners.isEmpty())
+        jobs.runAll()
+        idle()
+        assertEquals(listOf(emptySet<String>()), artworkCache.retained)
+        assertEquals(0, reads)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `fresh empty listings and provider disappearance each remove obsolete cached artwork`() {
+        val uri = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        enable()
+        val controller = start()
+        settle()
+        catalog = ContentCatalog()
+        notifyContent()
+        settle()
+        assertEquals(listOf(setOf(uri), emptySet<String>()), artworkCache.retained)
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        notifyContent()
+        settle()
+        val previousReads = reads
+        access = ContentAccess.UNAVAILABLE
+        notifyContent()
+        assertEquals(previousReads, reads)
+        assertEquals(setOf(uri), artworkCache.retained.last())
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        jobs.runAll()
+        idle()
+        assertEquals(listOf(setOf(uri), emptySet<String>(), setOf(uri), emptySet<String>()), artworkCache.retained)
+        assertEquals(previousReads, reads)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `provider recovery cancels a queued empty cleanup until its new catalog is current`() {
+        val uri = "content://posters/current"
+        val next = "content://posters/new"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        enable()
+        val controller = start()
+        settle()
+        access = ContentAccess.UNAVAILABLE
+        notifyContent()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        access = ContentAccess.AVAILABLE
+        catalog = catalog.copy(watchNext = catalog.watchNext + program(2).copy(posterUri = next))
+        notifyContent()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertEquals(listOf(setOf(uri)), artworkCache.retained)
+        settle()
+        assertEquals(listOf(setOf(uri), setOf(uri, next)), artworkCache.retained)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `filters prune before the next provider read and keep artwork shared by another enabled channel`() {
+        val shared = "content://posters/shared"
+        val watch = program(1).copy(posterUri = shared, thumbnailUri = "content://thumbnails/watch", logoUri = "content://logos/watch")
+        val first = program(2).copy(watchNextType = null, posterUri = shared, thumbnailUri = "content://thumbnails/first")
+        val second = program(3).copy(watchNextType = null, posterUri = shared, logoUri = "content://logos/second")
+        catalog = ContentCatalog(listOf(watch), listOf(ContentChannel(1, source, "First", listOf(first)),
+            ContentChannel(2, source, "Second", listOf(second))))
+        enable()
+        val controller = start()
+        settle()
+        assertEquals(setOf(shared, watch.thumbnailUri, watch.logoUri, first.thumbnailUri, second.logoUri), artworkCache.retained.single())
+        val previousReads = reads
+        settings.save(settings.read().copy(watchNextEnabled = false, channelOverrides = mapOf(ChannelId(source, 1) to false)))
+        assertEquals(previousReads, reads)
+        assertEquals(1, artworkCache.retained.size)
+        assertTrue(jobs.runNext())
+        assertEquals("cleanup goes before the queued provider read", previousReads, reads)
+        assertEquals(setOf(shared, second.logoUri), artworkCache.retained.last())
+        settle()
+        val retained = artworkCache.retained.toList()
+        settings.save(settings.read().copy(channelOrder = listOf(ChannelId(source, 2), ChannelId(source, 1))))
+        settle()
+        assertEquals("row ordering does not change retained artwork", retained, artworkCache.retained)
+        settings.save(settings.read().copy(dismissedPrograms = setOf(second.dismissal())))
+        assertTrue(jobs.runNext())
+        assertEquals(emptySet<String>(), artworkCache.retained.last())
+        settle()
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `retention covers every eligible poster thumbnail and logo beyond row card and Featured limits`() {
+        val watch = (1L..25L).map { program(it).copy(posterUri = "content://watch/$it", thumbnailUri = "content://thumb/$it") }
+        val channels = (1L..15L).map { channel ->
+            ContentChannel(channel, source, "Channel $channel", (1L..25L).map { index ->
+                program(channel * 100 + index).copy(watchNextType = null,
+                    posterUri = "content://channel/$channel/$index", logoUri = "content://logos/$channel")
+            })
+        }
+        catalog = ContentCatalog(watch, channels)
+        enable()
+        val controller = start()
+        assertTrue(jobs.runNext())
+        idle()
+        assertTrue(jobs.runNext())
+        idle()
+        val expected = watch.flatMap { listOf(it.posterUri!!, it.thumbnailUri!!) }.toSet() +
+            channels.flatMap { it.programs.flatMap { program -> listOf(program.posterUri!!, program.logoUri!!) } }.toSet()
+        assertEquals(expected, artworkCache.retained.single())
+        assertTrue(home.rows().size < channels.size)
+        assertTrue(home.rows().all { it.cards.size < 25 })
+        assertTrue("cache retention itself never prefetches", loaded.isEmpty())
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `offscreen cards grid transitions layouts and stopping do not prune eligible artwork`() {
+        val uri = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        enable()
+        val controller = start()
+        settle()
+        val retained = artworkCache.retained.toList()
+        home.rows().first().cards.first().requestFocusFromTouch()
+        settle()
+        home.grid().getChildAt(0).requestFocus()
+        settle()
+        home.body().openGrid(home.grid().getChildAt(0), View.FOCUS_RIGHT)
+        settle()
+        home.body().closeGrid()
+        settle()
+        installed.apps += app("new")
+        settle()
+        repeat(3) { home.body().requestLayout(); scrollFrame() }
+        assertEquals(retained, artworkCache.retained)
+        assertTrue(jobs.pendingPriorities().none { it == JobPriority.CONTENT })
+        controller.pause().stop()
+        jobs.runAll()
+        idle()
+        assertEquals(retained, artworkCache.retained)
+        assertEquals(0, jobs.pending)
+        controller.destroy()
+    }
+
+    @Test
+    fun `hiding a publisher prunes from the current catalog without another provider read`() {
+        val uri = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        enable()
+        val controller = start()
+        settle()
+        val previousReads = reads
+        arrangements.save(arrangements.read().copy(hidden = listOf(app("movies").launchable)))
+        assertEquals(setOf(uri), artworkCache.retained.last())
+        settle()
+        assertEquals(previousReads, reads)
+        assertEquals(emptySet<String>(), artworkCache.retained.last())
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `re-enabling feeds cancels a queued empty cleanup before its first catalog loads`() {
+        val uri = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        val controller = start()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        enable()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(artworkCache.retained.isEmpty())
+        settle()
+        assertEquals(listOf(setOf(uri)), artworkCache.retained)
+        settings.save(ContentPreferences())
+        enable()
+        settle()
+        assertEquals(listOf(setOf(uri), setOf(uri)), artworkCache.retained)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `stopping cancels queued cache cleanup and retries it only after a fresh catalog on return`() {
+        val uri = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        enable()
+        val controller = start()
+        assertTrue(jobs.runNext())
+        idle()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        controller.pause().stop()
+        jobs.runAll()
+        idle()
+        assertTrue(artworkCache.retained.isEmpty())
+        controller.restart().start().resume()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(artworkCache.retained.isEmpty())
+        settle()
+        assertEquals(listOf(setOf(uri)), artworkCache.retained)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a running cache cleanup sees stop and cannot clear artwork after the screen closes`() {
+        val uri = "content://posters/current"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = uri)))
+        enable()
+        val controller = start()
+        assertTrue(jobs.runNext())
+        idle()
+        duringRetention = { stopped ->
+            assertFalse(stopped())
+            controller.pause().stop()
+            assertTrue(stopped())
+        }
+        assertTrue(jobs.runNext())
+        idle()
+        assertTrue(artworkCache.retained.isEmpty())
+        assertEquals(0, jobs.pending)
+        duringRetention = null
+        controller.restart().start().resume()
+        settle()
+        assertEquals(listOf(setOf(uri)), artworkCache.retained)
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -455,6 +745,10 @@ class HomeContentTest {
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         controller.newIntent(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME))
         assertTrue(home.rows().none { it.reordering })
+        settle()
+        assertTrue(home.grid().getChildAt(0).isFocused)
+        assertEquals(0, home.body().scrollY)
+        home.rows()[1].cards.first().requestFocusFromTouch()
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         assertTrue(home.rows()[1].reordering)
         controller.pause().stop()
@@ -609,6 +903,11 @@ class HomeContentTest {
         assertTrue(activity.rows().isEmpty())
         assertEquals(0, reads)
         assertEquals(0, providerRefreshes)
+        assertEquals("only obsolete cache cleanup, not a provider read", listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(artworkCache.retained.isEmpty())
+        jobs.runAll()
+        idle()
+        assertEquals(listOf(emptySet<String>()), artworkCache.retained)
         assertEquals(0, jobs.pending)
         assertTrue(listeners.isEmpty())
         val last = activity.grid().getChildAt(12)
@@ -656,6 +955,11 @@ class HomeContentTest {
         idle()
         assertEquals(1, reads)
         assertFalse("the initial read must not be superseded by a duplicate startup load", readStopped())
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(artworkCache.retained.isEmpty())
+        jobs.runAll()
+        idle()
+        assertEquals(listOf(emptySet<String>()), artworkCache.retained)
         assertEquals(0, jobs.pending)
         assertEquals(2, controller.get().rows().size)
         controller.pause().stop()
@@ -677,6 +981,10 @@ class HomeContentTest {
         settings.save(ContentPreferences())
         controller.pause().resume()
         assertEquals("no access checks with both opt-ins off", 2, providerRefreshes)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        jobs.runAll()
+        idle()
+        assertEquals(emptySet<String>(), artworkCache.retained.last())
         assertEquals(0, jobs.pending)
     }
 
@@ -690,6 +998,10 @@ class HomeContentTest {
         idle()
         assertTrue(controller.get().rows().isEmpty())
         assertEquals(1, reads)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        jobs.runAll()
+        idle()
+        assertEquals(emptySet<String>(), artworkCache.retained.last())
         assertEquals(0, jobs.pending)
         assertNull(shadowOf(controller.get()).nextStartedActivity)
         accessAfterRefresh = ContentAccess.UNAVAILABLE
@@ -713,8 +1025,9 @@ class HomeContentTest {
         assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
         settings.save(ContentPreferences())
         assertTrue(listeners.isEmpty())
-        assertEquals(0, jobs.pending)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
         controller.pause().stop()
+        assertEquals("stopping cancels even the queued empty-cache sweep", 0, jobs.pending)
         assertEquals(1, providerRefreshes)
     }
 
@@ -929,6 +1242,10 @@ class HomeContentTest {
         idle()
         assertTrue(activity.rows().isEmpty())
         assertTrue(listeners.isEmpty())
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        jobs.runAll()
+        idle()
+        assertEquals(emptySet<String>(), artworkCache.retained.last())
         assertEquals(0, jobs.pending)
         val last = activity.grid().getChildAt(activity.grid().childCount - 1)
         assertSame(last, last.focusSearch(View.FOCUS_DOWN))
@@ -1263,6 +1580,10 @@ class HomeContentTest {
         assertEquals(listOf(JobPriority.CONTENT_ARTWORK), jobs.pendingPriorities())
         settings.save(ContentPreferences())
         idle()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        jobs.runAll()
+        idle()
+        assertEquals(emptySet<String>(), artworkCache.retained.last())
         assertEquals(0, jobs.pending)
         assertNull(card.bitmap())
         assertTrue(activity.grid().hasFocus())

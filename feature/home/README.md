@@ -102,7 +102,9 @@ respective edge opens the grid at the opposite edge of the corresponding grid ro
 favorites line uses grid row two, or row one if there is no second row). Back or Left/Right
 outward at any grid row's edge returns to the departed favorite or its nearest remaining
 neighbor. An edge return slides in the direction pressed; Back reverses the entry slide. With no favorites, `home_apps_entry` opens the grid and stays reachable even with no
-shown apps. Home ends editing and returns to favorites. Featured and published-content rows stay
+shown apps. Home ends editing, closes menus and panels, and restores the startup view from
+anywhere: the favorites page scrolled to the top, with its first displayed favorite focused, or
+the Apps entry when there are none. Back still restores the departed favorite. Featured and published-content rows stay
 on the favorites page; the top bar is shared by both pages. Each slide updates the tile origins
 so frosted backdrops and menu placement follow their actual positions. Entering the grid cancels
 Featured's pending artwork and rotation until the favorites page returns, keeping the ready slide.
@@ -112,6 +114,11 @@ Add to favorites or Remove from favorites without changing grid order. `Favorite
 owns reordering and transfers between lines; `FavoriteMoveMode` forwards arrows, holds the tile,
 shows empty drop targets, and saves on OK, Back or stopping. Membership and both line orders live
 in `AppArrangement`, preserving hidden or temporarily missing apps independently of grid order.
+INFO on either app page invokes the same App info action as the tile's menu, only when that
+settings page exists. PROG_RED toggles the focused grid app's favorite membership through the
+same arrangement rules. Both act once on a tracked, uncancelled release, not while moving an
+app or channel; neither acts on content cards or the settings gear, and PROG_RED does nothing
+on favorites or the Apps entry.
 
 The top bar stays in place on both pages, with the time and date in the device's language and
 hour format. Below it, the full app grid contains the TV apps (activities with `MAIN` + `LEANBACK_LAUNCHER`) as tiles of
@@ -553,7 +560,31 @@ fallback; failure keeps the last image or source placeholder. Unsupported URIs, 
 `file://`, queue no artwork job. This small request plan is made with the card, not on each scroll
 into view; visible cards reuse their source image and image drawable as the body scrolls. Off-screen
 cards cancel their requests and release their bitmaps; home stopping does that for every card
-and clears the shared placeholders. Only metadata and focus survive a return.
+and clears the shared placeholders. Only metadata and focus survive in the views after a return.
+
+The shared URI artwork adapter keeps sources independently of those visible views
+([its memory and disk caches](../../platform/README.md#artwork)). `HomeContent` owns cache
+retention for rows and Featured together: a separate `LatestRequest` at `JobPriority.CONTENT`
+calls `contentArtworkUris` and `ContentArtwork.retain` in a job. It uses the full eligible
+catalog with the current filters and hidden/own package exclusions, never row/card limits,
+Featured picks or visibility. Thus a shared URI survives as long as any eligible program
+names it, including off-screen programs and ones outside the slideshow's selection.
+
+A start or restart marks the kept metadata pending for retention until a fresh catalog read
+is delivered; its initial empty value must not erase the adapter's persistent cache. Both
+feeds disabled, or unavailable listings access, are authoritative empty states and can queue
+cleanup without loading a catalog, including after a setting changed while home was stopped.
+Otherwise source/type filters, channel choices, local removals and hidden publishers prune
+from the current catalog immediately, ahead of the next provider read. Changed listings,
+including a fresh empty result or a provider disappearance, replace that retained catalog.
+
+Equal retention inputs do not queue another sweep; channel ordering and source labels do
+not change those inputs. Scrolling, switching to the app grid, slideshow selection and
+merely stopping home never prune eligible sources. A newer retention request cancels the
+obsolete one, and stopping cancels pending or running cleanup without submitting an empty
+set. A cancelled sweep is retried on return once a fresh catalog, or a known empty state,
+is authoritative. Cache retention is cancellable best-effort work, not a transaction that
+rolls back deletions already made.
 
 `ContentCardViewTest` checks playback fractions, invalid times, unknown duration, flush clipped
 progress, grid-sized poster proportions, inactive title ellipses, focused-only title marquees,

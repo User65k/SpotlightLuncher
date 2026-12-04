@@ -58,6 +58,18 @@ class ContentFakesTest {
     }
 
     @Test
+    fun `artwork retention records independent snapshots without deleting reusable fixtures`() {
+        val artwork = FakeContentArtwork(mutableMapOf("poster" to "image"))
+        val uris = mutableSetOf("poster")
+        artwork.retain(uris) { false }
+        uris.clear()
+        artwork.retain(emptySet()) { false }
+        artwork.retain(setOf("cancelled")) { true }
+        assertEquals(listOf(setOf("poster"), emptySet<String>()), artwork.retained)
+        assertEquals("image", artwork.load("poster", 160, 90) { false })
+    }
+
+    @Test
     fun `artwork and launch fakes record the request without changing its input`() {
         val artwork = FakeContentArtwork(mutableMapOf("https://example.test/film" to "image"))
         assertEquals("image", artwork.load("https://example.test/film", 160, 90) { false })

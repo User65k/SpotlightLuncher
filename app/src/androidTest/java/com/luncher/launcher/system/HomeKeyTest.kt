@@ -2,33 +2,62 @@ package com.luncher.launcher.system
 
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import com.luncher.domain.appearance.FakeAppearanceSettings
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.FakeAppArrangements
+import com.luncher.domain.apps.FakeAppCustomizations
+import com.luncher.domain.apps.FakeAppImages
+import com.luncher.domain.apps.FakeInstalledApps
+import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.apps.InstalledApp
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentPreferences
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.FakeContentArtwork
+import com.luncher.domain.content.FakeContentLauncher
+import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeContentSourceImages
+import com.luncher.domain.content.FakeTvContent
+import com.luncher.domain.content.WatchNextType
+import com.luncher.launcher.AppGraph
+import com.luncher.launcher.LuncherApplication
 import com.luncher.launcher.home.HomeActivity
+import com.luncher.launcher.home.R
 import com.luncher.launcher.settings.SettingsActivity
 import com.luncher.launcher.testing.focus
 import com.luncher.launcher.testing.longPressOk
 import com.luncher.launcher.testing.openAppsGrid
 import com.luncher.launcher.testing.resolvedActivity
 import com.luncher.launcher.testing.resolvedHome
+import com.luncher.launcher.testing.sayingWhetherItCrashed
 import com.luncher.launcher.testing.waitForDialogFocus
 import com.luncher.launcher.testing.waitForFocus
 import com.luncher.launcher.testing.waitForHomeScreen
 import com.luncher.launcher.testing.waitUntil
+import com.luncher.launcher.testing.waitUntilMatches
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.regex.Pattern
 
 /**
  * Luncher as the device's home screen, across apps: real Home and Back keys, real task switches.
@@ -41,7 +70,14 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class HomeKeyTest {
 
-    private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val device = UiDevice.getInstance(instrumentation)
+    private val application = ApplicationProvider.getApplicationContext<LuncherApplication>()
+    private lateinit var arrangements: FakeAppArrangements
+    private lateinit var installed: FakeInstalledApps
+    private lateinit var infoApp: InstalledApp
+    private lateinit var content: FakeTvContent
+    private lateinit var contentSettings: FakeContentSettings
     private val disabledHomes = mutableListOf<String>()
     private var tvSetupCompleteBefore: String? = null
 
@@ -53,6 +89,27 @@ class HomeKeyTest {
     @Before
     fun makeLuncherTheHome() {
         waitForHomeScreen()
+        // Install ports before disabling the stock launcher starts Luncher's home activity. Keep
+        // deterministic labels, but Info must open a real installed package's settings page.
+        infoApp = AppGraph(application).installedApps.tvApps().first { it.launchable.packageName != LUNCHER }.copy(label = "Music")
+        installed = FakeInstalledApps(app("games"), app("movies"), infoApp)
+        arrangements = FakeAppArrangements()
+        content = FakeTvContent()
+        contentSettings = FakeContentSettings()
+        application.graph = object : AppGraph(application) {
+            override val installedApps = installed
+            override val appArrangements = arrangements
+            override val appCustomizations = FakeAppCustomizations()
+            override val appearanceSettings = FakeAppearanceSettings()
+            override val appImages = FakeAppImages { _, _, width, height ->
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF336699.toInt()) }
+            }
+            override val tvContent = content
+            override val contentSettings = this@HomeKeyTest.contentSettings
+            override val contentArtwork = FakeContentArtwork<Bitmap>()
+            override val contentSourceImages = FakeContentSourceImages<Bitmap>()
+            override val contentLauncher = FakeContentLauncher()
+        }
         markTvSetupComplete()
         disableOtherHomes()
         assertEquals("Luncher must be the home app", LUNCHER, resolvedHome())
@@ -129,23 +186,27 @@ class HomeKeyTest {
      */
     @After
     fun restoreDevice() {
-        disabledHomes.forEach { device.executeShellCommand("pm enable $it") }
-        val homesEnabledAt = System.currentTimeMillis()
-        if (disabledHomes.isNotEmpty()) waitUntilTheClockHasPassed(homesEnabledAt)
-        val homesWritten = disabledHomes.isEmpty() || writeHomeAppsNow()
-        if (disabledHomes.isNotEmpty()) device.pressHome()
-        val tvSetupComplete = tvSetupCompleteBefore
-        val writtenBefore = tvSetupComplete?.let { settingsWritten() }
-        when (tvSetupComplete) {
-            null -> Unit
-            "null" -> device.executeShellCommand("settings delete secure $TV_SETUP_COMPLETE")
-            else -> device.executeShellCommand("settings put secure $TV_SETUP_COMPLETE $tvSetupComplete")
+        try {
+            disabledHomes.forEach { device.executeShellCommand("pm enable $it") }
+            val homesEnabledAt = System.currentTimeMillis()
+            if (disabledHomes.isNotEmpty()) waitUntilTheClockHasPassed(homesEnabledAt)
+            val homesWritten = disabledHomes.isEmpty() || writeHomeAppsNow()
+            if (disabledHomes.isNotEmpty()) device.pressHome()
+            val tvSetupComplete = tvSetupCompleteBefore
+            val writtenBefore = tvSetupComplete?.let { settingsWritten() }
+            when (tvSetupComplete) {
+                null -> Unit
+                "null" -> device.executeShellCommand("settings delete secure $TV_SETUP_COMPLETE")
+                else -> device.executeShellCommand("settings put secure $TV_SETUP_COMPLETE $tvSetupComplete")
+            }
+            if (disabledHomes.isEmpty() && tvSetupComplete == null) return
+            waitForHomeScreen()
+            if (!homesWritten) waitUntilHomeAppsWritten(homesEnabledAt)
+            writtenBefore?.let { waitUntilSettingWritten(it) }
+            device.executeShellCommand("sync")
+        } finally {
+            application.graph = AppGraph(application)
         }
-        if (disabledHomes.isEmpty() && tvSetupComplete == null) return
-        waitForHomeScreen()
-        if (!homesWritten) waitUntilHomeAppsWritten(homesEnabledAt)
-        writtenBefore?.let { waitUntilSettingWritten(it) }
-        device.executeShellCommand("sync")
     }
 
     /**
@@ -285,6 +346,10 @@ class HomeKeyTest {
 
     @Test
     fun homeKey_returnsToLuncherFromAnotherApp() {
+        setFavorites(first = listOf("Movies", "Games"), second = listOf("Music"))
+        waitForTheFavoritesPage("Movies")
+        device.pressDPadRight()
+        waitForFavorite("Games")
         val settings = checkNotNull(resolvedActivity(Settings.ACTION_SETTINGS)) { "nothing opens the device's settings" }
             .substringBefore('/')
         device.executeShellCommand("am start -W -a ${Settings.ACTION_SETTINGS}")
@@ -293,12 +358,9 @@ class HomeKeyTest {
 
         device.pressHome()
 
-        device.waitUntil(Until.hasObject(By.pkg(LUNCHER)), TIMEOUT_MS) { "Luncher isn't in front" }
+        waitForTheFavoritesPage("Movies")
     }
 
-    // Not moving an app: the menu offers Move only with another app shown, and the device's apps
-    // are what they are. Home reaches the home screen the same way either way (onNewIntent), which
-    // ends moving too, as the JVM tests check.
     @Test
     fun homeKey_closesTheTilesMenu() {
         // Luncher is in front, settled (makeLuncherTheHome); a Home now could reach it late, before
@@ -319,18 +381,214 @@ class HomeKeyTest {
     }
 
     @Test
-    fun homeKey_returnsFromTheAppsGridToFavorites() {
+    fun homeKey_withoutDisplayedFavoritesFocusesApps_fromTheGridOrSettings() {
         device.openAppsGrid()
-
         device.pressHome()
+        waitForTheFavoritesPage()
 
+        device.pressDPadUp()
+        waitForSettingsEntry()
+        device.pressHome()
+        waitForTheFavoritesPage()
+
+        // Saved, but unavailable favorites are not a displayed first choice either.
+        setFavorites(first = listOf("Missing"))
+        device.pressMenu()
+        waitForSettingsPanel()
+        device.pressHome()
         waitForTheFavoritesPage()
     }
 
-    private fun waitForTheFavoritesPage() {
-        device.waitUntil(Until.hasObject(By.res(LUNCHER, "home_apps_entry").focused(true)), TIMEOUT_MS) {
-            "Home didn't return to the default favorites page's Apps entry"
+    @Test
+    fun homeKey_fromTheGridFocusesTheFirstFavorite_whileBackRestoresTheDepartedFavorite() {
+        setFavorites(first = listOf("Movies", "Games"), second = listOf("Music"))
+        waitForTheFavoritesPage("Movies")
+        device.pressDPadDown()
+        waitForFavorite("Music")
+        device.pressDPadRight()
+        waitForGrid("Games")
+        device.pressBack()
+        waitForTheFavoritesPage("Music")
+
+        device.pressDPadRight()
+        waitForGrid("Games")
+        device.pressHome()
+        waitForTheFavoritesPage("Movies")
+    }
+
+    @Test
+    fun homeKey_onFavoritesOrSettingsAlwaysFocusesTheFirstDisplayedFavorite() {
+        setFavorites(first = listOf("Movies", "Games"), second = listOf("Music"))
+        waitForTheFavoritesPage("Movies")
+        device.pressDPadRight()
+        waitForFavorite("Games")
+        device.pressHome()
+        waitForTheFavoritesPage("Movies")
+
+        device.pressDPadDown()
+        waitForFavorite("Music")
+        device.pressHome()
+        waitForTheFavoritesPage("Movies")
+
+        device.pressDPadUp()
+        waitForSettingsEntry()
+        device.pressHome()
+        waitForTheFavoritesPage("Movies")
+
+        device.pressMenu()
+        waitForSettingsPanel()
+        device.pressHome()
+        waitForTheFavoritesPage("Movies")
+    }
+
+    @Test
+    fun homeKey_withNoDisplayedFirstRowFavoritesFocusesTheFirstAppInTheSecondRow() {
+        setFavorites(first = listOf("Missing"), second = listOf("Music", "Games"))
+        waitForTheFavoritesPage("Music")
+        device.pressDPadRight()
+        waitForFavorite("Games")
+        device.pressHome()
+        waitForTheFavoritesPage("Music")
+
+        device.pressDPadLeft()
+        waitForGrid("Music")
+        device.pressHome()
+        waitForTheFavoritesPage("Music")
+    }
+
+    @Test
+    fun homeKey_fromWatchNextOrAnEditedChannelReturnsToTheStartupView() {
+        setFavorites(first = listOf("Movies", "Games"), second = listOf("Music"))
+        val source = app("games").launchable.packageName
+        instrumentation.runOnMainSync {
+            content.catalog = ContentCatalog(
+                watchNext = listOf(ContentProgram(3, source, "Continue watching", "intent://program/3", watchNextType = WatchNextType.CONTINUE)),
+                channels = (1L..2L).map { id ->
+                    ContentChannel(id, source, "Channel $id", listOf(ContentProgram(id, source, "Program $id", "intent://program/$id")))
+                },
+            )
+            contentSettings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+            content.changed()
         }
+        waitForTheFavoritesPage("Movies")
+        // The rows start below the viewport, where UI Automator cannot see their cards yet.
+        waitUntilMatches(withId(R.id.home_content_rows), hasDescendant(withId(R.id.home_content_card)), TIMEOUT_MS)
+        device.pressDPadDown()
+        waitForFavorite("Music")
+        device.pressDPadDown()
+        waitForContentCard("Continue watching")
+        device.pressHome()
+        waitForTheFavoritesPage("Movies")
+
+        device.pressDPadDown()
+        waitForFavorite("Music")
+        device.pressDPadDown()
+        waitForContentCard("Continue watching")
+        device.pressDPadDown()
+        waitForContentCard("Program 1")
+        device.pressDPadLeft()   // enter the channel's edit mode
+        waitForContentCard("Program 1")
+        device.pressDPadDown()   // prove editing is active by moving, not leaving, the card
+        waitForContentCard("Program 1")
+        instrumentation.runOnMainSync { assertEquals(listOf(2L, 1L), contentSettings.read().channelOrder.map { it.id }) }
+        device.pressKeyCode(KeyEvent.KEYCODE_PROG_RED)
+        waitForContentCard("Program 1")
+        instrumentation.runOnMainSync {
+            assertEquals(listOf(launchable("Movies"), launchable("Games")), arrangements.read().favorites)
+            assertEquals(listOf(launchable("Music")), arrangements.read().secondFavorites)
+        }
+        device.pressHome()
+        waitForTheFavoritesPage("Movies")
+    }
+
+    @Test
+    fun infoOnAFavoriteOrGridApp_opensItsDetailsPage_andBackRestoresTheFocusedTile() {
+        setFavorites(first = listOf("Games", "Music"), second = listOf("Movies"))
+        waitForTheFavoritesPage("Games")
+        device.pressDPadRight()
+        waitForFavorite("Music")
+        openAppInfo()
+        device.pressBack()
+        waitForTheFavoritesPage("Music")
+        device.waitUntil(Until.gone(TILE_MENU), TIMEOUT_MS) { "INFO unexpectedly opened a tile menu" }
+
+        device.pressDPadRight()   // the last favorite opens the grid at its first app
+        waitForGrid("Games")
+        device.pressDPadRight()
+        waitForGrid("Movies")
+        device.pressDPadRight()
+        waitForGrid("Music")
+        openAppInfo()
+        device.pressBack()
+        waitForGrid("Music")
+        device.waitUntil(Until.gone(TILE_MENU), TIMEOUT_MS) { "INFO unexpectedly opened a tile menu" }
+        device.pressBack()
+        waitForTheFavoritesPage("Music")
+    }
+
+    private fun launchable(label: String) = installed.apps.firstOrNull { it.label == label }?.launchable
+        ?: app(label.lowercase()).launchable
+
+    private fun setFavorites(first: List<String>, second: List<String> = emptyList()) {
+        instrumentation.runOnMainSync {
+            arrangements.save(AppArrangement.NONE.copy(
+                favorites = first.map(::launchable), secondFavorites = second.map(::launchable),
+            ))
+        }
+    }
+
+    private fun waitForFavorite(label: String) {
+        device.waitUntil(Until.hasObject(By.res(LUNCHER, "home_favorites").hasDescendant(By.desc(label).focused(true))), TIMEOUT_MS) {
+            "Favorite $label didn't get the focus"
+        }
+        waitForFocus(HomeActivity::class.java)
+    }
+
+    private fun waitForGrid(label: String) {
+        device.waitUntil(Until.hasObject(By.res(LUNCHER, "home_apps").hasDescendant(By.desc(label).focused(true))), TIMEOUT_MS) {
+            "Grid app $label didn't get the focus"
+        }
+        device.waitUntil(Until.gone(By.res(LUNCHER, "home_favorites")), TIMEOUT_MS) { "Favorites are still visible over the grid" }
+        waitForFocus(HomeActivity::class.java)
+    }
+
+    private fun waitForSettingsEntry() {
+        device.waitUntil(Until.hasObject(By.res(LUNCHER, "home_settings").focused(true)), TIMEOUT_MS) { "Settings didn't get the focus" }
+        waitForFocus(HomeActivity::class.java)
+    }
+
+    private fun waitForSettingsPanel() {
+        device.waitUntil(Until.hasObject(By.res(LUNCHER, "settings_panel")), TIMEOUT_MS) { "The settings panel didn't open" }
+        waitForFocus(SettingsActivity::class.java)
+    }
+
+    private fun waitForContentCard(title: String) {
+        device.waitUntil(Until.hasObject(By.res(LUNCHER, "home_content_card").focused(true).descContains(title)), TIMEOUT_MS) {
+            "Content card $title didn't get the focus"
+        }
+        waitForFocus(HomeActivity::class.java)
+    }
+
+    /** Exact intent fields belong to the JVM tier; here the real key must open the real page. */
+    private fun openAppInfo() {
+        val settings = checkNotNull(resolvedActivity(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, data = "package:${infoApp.launchable.packageName}")) {
+            "nothing opens an app's page in the device's settings"
+        }.substringBefore('/')
+        val startedAt = System.currentTimeMillis()
+        device.pressKeyCode(KeyEvent.KEYCODE_INFO)
+        sayingWhetherItCrashed(settings, startedAt) {
+            val packageLine = Pattern.compile("(?s)(.*\n)?${Pattern.quote(infoApp.launchable.packageName)}(\n.*)?")
+            device.waitUntil(Until.hasObject(By.pkg(settings).text(packageLine)), TIMEOUT_MS) { "The installed app's details page didn't open" }
+            waitForFocus(settings)
+        }
+    }
+
+    private fun waitForTheFavoritesPage(label: String? = null) {
+        if (label == null) {
+            device.waitUntil(Until.hasObject(By.res(LUNCHER, "home_apps_entry").focused(true)), TIMEOUT_MS) {
+                "Home didn't return to the default favorites page's Apps entry"
+            }
+        } else waitForFavorite(label)
         device.waitUntil(Until.gone(By.res(LUNCHER, "home_apps")), TIMEOUT_MS) {
             "The app grid is still visible after Home"
         }

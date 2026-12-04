@@ -1,10 +1,21 @@
 package com.luncher.launcher.content
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Looper
+import com.luncher.domain.content.ChannelId
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentPreferences
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.WatchNextType
+import com.luncher.domain.content.contentArtworkUris
+import com.luncher.domain.content.dismissal
 import com.luncher.launcher.outside.OutsideCalls
 import com.luncher.launcher.outside.AnotherApp
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,12 +29,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -58,7 +71,139 @@ class UriContentArtworkTest {
         assertEquals(1, provider.opens)
         val otherSize = contentJob { adapter.load(uri, 40, 20) { false } }
         assertEquals(40, otherSize!!.width)
+        assertEquals(1, provider.opens)
+    }
+
+    @Test
+    fun `encoded sources survive adapter recreation and are shared across output dimensions`() {
+        val provider = AnotherApp.install()
+        val bytes = png()
+        val uri = provider.sends("poster", bytes).toString()
+        assertNotNull(contentJob { adapter.load(uri, 40, 20) { false } })
+        val stored = File(context.cacheDir, "content-artwork").listFiles()!!.single()
+        assertTrue(stored.name.matches(Regex("[0-9a-f]{64}")))
+        assertArrayEquals(bytes, stored.readBytes())
+        val restarted = UriContentArtwork(context, OutsideCalls())
+        assertNull(restarted.load(uri, 200, 100) { false })
+        val image = contentJob { restarted.load(uri, 200, 100) { false } }!!
+        assertEquals(200, image.width)
+        assertEquals(100, image.height)
+        assertEquals(Color.RED, image.getPixel(100, 50))
+        assertEquals(1, provider.opens)
+        assertEquals(1, stored.parentFile!!.listFiles()!!.size)
+    }
+
+    @Test
+    fun `remote cache keys hide URL paths credentials in queries and size variants`() {
+        val uri = "https://example.test/private/path/poster.png?token=private-value"
+        var connections = 0
+        val bytes = png()
+        val first = UriContentArtwork(context, calls, { url -> connections++; Response(url, bytes = bytes) }, 5_000)
+        assertNotNull(contentJob { first.load(uri, 80, 40) { false } })
+        val restarted = UriContentArtwork(context, calls, { error("Cached artwork must not reconnect") }, 5_000)
+        assertNotNull(contentJob { restarted.load(uri, 160, 90) { false } })
+        assertEquals(1, connections)
+        val files = File(context.cacheDir, "content-artwork").listFiles()!!
+        assertEquals(1, files.size)
+        assertTrue(files.single().name.matches(Regex("[0-9a-f]{64}")))
+        assertArrayEquals(bytes, files.single().readBytes())
+    }
+
+    @Test
+    fun `corrupt truncated undecodable and oversized disk entries fall back to the original and are repaired`() {
+        val provider = AnotherApp.install()
+        val bytes = png()
+        val uri = provider.sends("poster", bytes).toString()
+        assertNotNull(contentJob { adapter.load(uri, 80, 40) { false } })
+        val stored = File(context.cacheDir, "content-artwork").listFiles()!!.single()
+        var expectedOpens = 1
+        for (bad in listOf(bytes.copyOf(bytes.size / 2), bytes.copyOf().apply { this[29] = (this[29].toInt() xor 1).toByte() },
+            "not an image".toByteArray(), ByteArray(4 * 1024 * 1024 + 1))) {
+            stored.writeBytes(bad)
+            val restarted = UriContentArtwork(context, calls)
+            val image = contentJob { restarted.load(uri, 80, 40) { false } }!!
+            assertEquals(Color.RED, image.getPixel(40, 20))
+            assertEquals(++expectedOpens, provider.opens)
+            assertArrayEquals(bytes, stored.readBytes())
+        }
+    }
+
+    @Test
+    fun `unavailable disk cache does not discard successfully fetched artwork or its memory cache`() {
+        val root = File(context.cacheDir, "content-artwork")
+        root.writeText("A file blocks the cache directory")
+        val provider = AnotherApp.install()
+        val uri = provider.sends("poster", png()).toString()
+        val image = contentJob { adapter.load(uri, 80, 40) { false } }!!
+        assertEquals(Color.RED, image.getPixel(40, 20))
+        assertSame(image, adapter.load(uri, 80, 40) { false })
+        assertNotNull(contentJob { UriContentArtwork(context, calls).load(uri, 80, 40) { false } })
         assertEquals(2, provider.opens)
+        assertTrue(root.isFile)
+    }
+
+    @Test
+    fun `construction main misses and main retention never touch cacheDir even with a disk hit`() {
+        val guarded = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getCacheDir(): File {
+                assertFalse("cacheDir accessed on main", Looper.myLooper() == Looper.getMainLooper())
+                return super.getCacheDir()
+            }
+        }
+        val provider = AnotherApp.install()
+        val uri = provider.sends("poster", png()).toString()
+        val first = UriContentArtwork(guarded, calls)
+        assertNull(first.load(uri, 80, 40) { false })
+        first.retain(emptySet()) { false }
+        assertNotNull(contentJob { first.load(uri, 80, 40) { false } })
+        val restarted = UriContentArtwork(guarded, calls)
+        assertNull(restarted.load(uri, 80, 40) { false })
+        restarted.retain(emptySet()) { false }
+        assertNotNull(contentJob { restarted.load(uri, 80, 40) { false } })
+        assertEquals(1, provider.opens)
+    }
+
+    @Test
+    fun `catalog pruning removes off and dismissed programs while another eligible channel retains shared artwork`() {
+        val provider = AnotherApp.install()
+        val shared = provider.sends("shared", png()).toString()
+        val removed = provider.sends("removed", png()).toString()
+        val watch = ContentProgram(1, "tv.movies", "Film", "movies://play", posterUri = shared, watchNextType = WatchNextType.CONTINUE)
+        val preview = watch.copy(id = 2, watchNextType = null, thumbnailUri = removed)
+        val other = preview.copy(id = 3, intentUri = "movies://other", thumbnailUri = null)
+        val catalog = ContentCatalog(listOf(watch), listOf(ContentChannel(1, "tv.movies", "First", listOf(preview)),
+            ContentChannel(2, "tv.movies", "Second", listOf(other))))
+        val preferences = ContentPreferences(true, true)
+        contentJob { adapter.retain(contentArtworkUris(catalog, preferences)) { false } }
+        val sharedImage = contentJob { adapter.load(shared, 80, 40) { false } }!!
+        val removedImage = contentJob { adapter.load(removed, 80, 40) { false } }!!
+        assertNotNull(contentJob { adapter.load(removed, 160, 80) { false } })
+        val changed = preferences.copy(channelOverrides = mapOf(ChannelId("tv.movies", 1) to false),
+            dismissedPrograms = setOf(watch.dismissal()))
+        contentJob { adapter.retain(contentArtworkUris(catalog, changed)) { false } }
+        assertSame(sharedImage, adapter.load(shared, 80, 40) { false })
+        assertNull(adapter.load(removed, 80, 40) { false })
+        assertNull(adapter.load(removed, 160, 80) { false })
+        assertFalse(removedImage.isRecycled)
+        assertEquals(1, File(context.cacheDir, "content-artwork").listFiles()!!.size)
+        assertNotNull(contentJob { UriContentArtwork(context, calls).load(shared, 160, 80) { false } })
+        assertEquals(2, provider.opens)
+        contentJob { adapter.retain(contentArtworkUris(catalog.copy(channels = emptyList()), changed)) { false } }
+        assertNull(adapter.load(shared, 80, 40) { false })
+        assertFalse(sharedImage.isRecycled)
+        assertTrue(File(context.cacheDir, "content-artwork").listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun `stopped retention leaves both caches available`() {
+        val provider = AnotherApp.install()
+        val uri = provider.sends("poster", png()).toString()
+        val image = contentJob { adapter.load(uri, 80, 40) { false } }!!
+        contentJob { adapter.retain(emptySet()) { true } }
+        assertSame(image, adapter.load(uri, 80, 40) { false })
+        assertNotNull(contentJob { UriContentArtwork(context, calls).load(uri, 160, 80) { false } })
+        assertEquals(1, provider.opens)
     }
 
     @Test
@@ -133,10 +278,11 @@ class UriContentArtworkTest {
         huge[16] = 0; huge[17] = 0; huge[18] = 0x7f; huge[19] = 0xff.toByte()
         val crc = java.util.zip.CRC32().apply { update(huge, 12, 17) }.value
         for (index in 0..3) huge[29 + index] = (crc ushr (24 - index * 8)).toByte()
-        for ((name, data) in listOf("short" to bytes.copyOf(bytes.size / 2), "bad" to bad, "large" to ByteArray(4 * 1024 * 1024 + 1), "huge" to huge)) {
+        for ((name, data) in listOf("short" to bytes.copyOf(bytes.size / 2), "bad" to bad, "large" to ByteArray(4 * 1024 * 1024 + 1), "huge" to huge, "undecodable" to "not an image".toByteArray())) {
             val uri = provider.sends(name, data).toString()
             assertNull(name, contentJob { adapter.load(uri, 80, 40) { false } })
         }
+        assertTrue(File(context.cacheDir, "content-artwork").listFiles().isNullOrEmpty())
     }
 
     @Test
@@ -228,6 +374,38 @@ class UriContentArtworkTest {
                 assertNull(contentJob { network.load(response.url.toString(), 80, 40, stopped::get) })
             } finally { release.countDown() }
             assertTrue(closed.await(2, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `a stopped or timed out outside worker cannot publish an encoded source after the job leaves`() {
+        val bytes = png()
+        val root = File(context.cacheDir, "content-artwork")
+        for (cancel in listOf(false, true)) {
+            val stopped = AtomicBoolean()
+            val release = CountDownLatch(1)
+            val finished = CountDownLatch(1)
+            val worker = AtomicReference<Thread>()
+            val response = object : Response(URL("https://example.test/late-$cancel")) {
+                override fun getInputStream(): InputStream = object : ByteArrayInputStream(bytes) {
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        if (cancel) stopped.set(true)
+                        check(release.await(2, TimeUnit.SECONDS))
+                        return super.read(buffer, offset, length)
+                    }
+                }
+                override fun disconnect() { super.disconnect(); finished.countDown() }
+            }
+            val network = UriContentArtwork(context, calls, { worker.set(Thread.currentThread()); response }, 150)
+            try {
+                assertNull(contentJob { network.load(response.url.toString(), 80, 40, stopped::get) })
+                contentJob { network.retain(emptySet()) { false } }
+            } finally { release.countDown() }
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
+            worker.get().join(2_000)
+            assertFalse(worker.get().isAlive)
+            assertTrue(root.listFiles().isNullOrEmpty())
+            assertNull(network.load(response.url.toString(), 80, 40) { false })
         }
     }
 

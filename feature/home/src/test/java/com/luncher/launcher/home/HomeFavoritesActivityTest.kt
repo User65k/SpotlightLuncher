@@ -2,6 +2,7 @@ package com.luncher.launcher.home
 
 import android.content.Intent
 import android.os.Looper
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -9,6 +10,7 @@ import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeAppCustomizations
 import com.luncher.domain.apps.FakeAppCustomizations.Companion.named
+import com.luncher.domain.apps.FakeAppInfoScreen
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.apps.LaunchableApp
@@ -38,6 +40,7 @@ class HomeFavoritesActivityTest {
     private val installed = FakeInstalledApps(listOf("a", "b", "c", "d", "e", "f").map(::app))
     private val arrangements = FakeAppArrangements()
     private val customizations = FakeAppCustomizations()
+    private val appInfo = FakeAppInfoScreen()
     private lateinit var controller: ActivityController<HomeActivity>
     private val home: HomeActivity get() = controller.get()
     private fun body() = home.findViewById<HomeBody>(R.id.home_body)
@@ -59,6 +62,7 @@ class HomeFavoritesActivityTest {
             override val installedApps = installed
             override val appArrangements = arrangements
             override val appCustomizations = customizations
+            override val appInfoScreen = appInfo
         }
     }
 
@@ -294,7 +298,7 @@ class HomeFavoritesActivityTest {
     }
 
     @Test
-    fun `Home from the grid closes its menu and returns to the departed favorite page`() {
+    fun `Home from the grid closes its menu and focuses the first favorite rather than the departed one`() {
         start(ids("a", "b"), ids("d", "e"))
         val tile = favorites().tile("e")
         tile.requestFocusFromTouch()
@@ -305,8 +309,146 @@ class HomeFavoritesActivityTest {
         controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
         settle()
         assertFalse(menu.isShowing)
-        assertHome(ids("a", "b"), ids("d", "e"), id("e"))
+        assertHome(ids("a", "b"), ids("d", "e"), id("a"))
         assertFalse(home.isFinishing)
+    }
+
+    @Test
+    fun `Home from favorites or the settings gear focuses the first displayed favorite`() {
+        start(ids("b", "a"), ids("e", "d"))
+        for (from in listOf(favorites().tile("d"), home.findViewById<View>(R.id.home_settings))) {
+            assertTrue(from.requestFocusFromTouch())
+            controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+            settle()
+            assertHome(ids("b", "a"), ids("e", "d"), id("b"))
+            assertEquals(0, body().scrollY)
+        }
+    }
+
+    @Test
+    fun `Home focuses the first second-line favorite when no first-line favorite is shown`() {
+        start(ids("missing"), ids("e", "d"))
+        favorites().tile("d").requestFocusFromTouch()
+        controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        settle()
+        assertHome(emptyList(), ids("e", "d"), id("e"))
+    }
+
+    @Test
+    fun `Home from the gear or grid focuses Apps when there are no favorites`() {
+        start()
+        home.findViewById<View>(R.id.home_settings).requestFocusFromTouch()
+        controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        settle()
+        assertHome(emptyList(), emptyList())
+        home.openGridForTest()
+        controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        settle()
+        assertHome(emptyList(), emptyList())
+    }
+
+    @Test
+    fun `Home reconciles changed favorites before restoring startup focus after a stopped screen`() {
+        start(ids("b", "a"), ids("e", "d"))
+        controller.pause().stop()
+        controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        arrangements.save(arrangements.read().copy(favorites = ids("d", "b"), secondFavorites = ids("a", "e")))
+        controller.start().resume().visible()
+        settle()
+        assertHome(ids("d", "b"), ids("a", "e"), id("d"))
+    }
+
+    @Test
+    fun `Info on either app page opens the focused app details without opening its menu`() {
+        start(ids("b", "a"), ids("e", "d"))
+        for (page in listOf(favorites(), grid())) {
+            if (page === grid()) home.openGridForTest()
+            val tile = page.tile("d")
+            assertTrue(tile.requestFocusFromTouch())
+            home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_INFO))
+            assertNull(shadowOf(home).nextStartedActivity)
+            home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_INFO))
+            val intent = checkNotNull(shadowOf(home).nextStartedActivity)
+            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
+            assertEquals("package:${id("d").packageName}", intent.dataString)
+            assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, intent.flags)
+            assertNull(shownMenu())
+            assertSame(tile, focus())
+        }
+    }
+
+    @Test
+    fun `app shortcuts ignore lone releases canceled presses and unavailable Info`() {
+        start(ids("b"))
+        home.openGridForTest()
+        grid().tile("c").requestFocusFromTouch()
+        for (key in listOf(KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_RED)) {
+            home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            home.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, key, 0, 0, 0, 0, KeyEvent.FLAG_CANCELED))
+        }
+        appInfo.exists = false
+        press(KeyEvent.KEYCODE_INFO)
+        assertNull(shadowOf(home).nextStartedActivity)
+        assertEquals(ids("b"), arrangements.read().favorites)
+    }
+
+    @Test
+    fun `Red toggles membership in either favorite line without changing the focused grid tile or order`() {
+        start(ids("b"), ids("e"))
+        home.openGridForTest()
+        val order = grid().ids()
+        for ((index, name) in listOf("c", "c", "b", "e").withIndex()) {
+            val tile = grid().tile(name)
+            tile.requestFocusFromTouch()
+            press(KeyEvent.KEYCODE_PROG_RED)
+            assertTrue(body().gridOpen)
+            assertSame(tile, focus())
+            assertEquals(order, grid().ids())
+            assertNull(shadowOf(home).nextStartedActivity)
+            assertEquals(when (index) {
+                0 -> ids("b", "c")
+                1 -> ids("b")
+                else -> emptyList()
+            }, arrangements.read().favorites)
+            assertEquals(if (index < 3) ids("e") else emptyList(), arrangements.read().secondFavorites)
+        }
+        back()
+        assertHome(emptyList(), emptyList())
+    }
+
+    @Test
+    fun `holding Red toggles only once on release`() {
+        start()
+        home.openGridForTest()
+        grid().tile("c").requestFocusFromTouch()
+        home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_PROG_RED))
+        for (repeat in 1..3) home.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_PROG_RED, repeat))
+        assertEquals(AppArrangement.NONE, arrangements.read())
+        home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_PROG_RED))
+        assertEquals(ids("c"), arrangements.read().favorites)
+    }
+
+    @Test
+    fun `Red does nothing on favorites Apps or the gear and shortcuts do nothing while moving`() {
+        start(ids("b", "a"))
+        press(KeyEvent.KEYCODE_PROG_RED)
+        assertEquals(ids("b", "a"), arrangements.read().favorites)
+        home.findViewById<View>(R.id.home_settings).requestFocusFromTouch()
+        press(KeyEvent.KEYCODE_INFO)
+        press(KeyEvent.KEYCODE_PROG_RED)
+        assertNull(shadowOf(home).nextStartedActivity)
+        favorites().tile("b").startMoving()
+        for (key in listOf(KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_RED)) press(key)
+        assertTrue(moving())
+        assertEquals(ids("b", "a"), arrangements.read().favorites)
+        back()
+        home.openGridForTest()
+        choose(grid().tile("c"), R.string.home_menu_move)
+        for (key in listOf(KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_RED)) press(key)
+        assertTrue(moving())
+        assertEquals(ids("b", "a"), arrangements.read().favorites)
+        assertNull(shadowOf(home).nextStartedActivity)
     }
 
     @Test

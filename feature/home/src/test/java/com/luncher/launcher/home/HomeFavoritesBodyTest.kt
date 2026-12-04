@@ -277,6 +277,55 @@ class HomeFavoritesBodyTest {
     }
 
     @Test
+    fun `Home resets a scrolled content page and focuses the first favorite or Apps`() {
+        addFavorites()
+        val program = ContentProgram(1, "publisher", "Program", "intent:#Intent;end")
+        val row = ContentRowView(controller.get(), ContentRow("watch_next", "Watch Next", listOf(program)),
+            emptyMap(), graph, Handler(Looper.getMainLooper())) { _, _ -> null }
+        rows.addView(row)
+        layoutBody()
+        row.cardAt(0)!!.requestFocusFromTouch()
+        finishSlide()
+        assertTrue(body.scrollY > 0)
+        body.showStart()
+        finishSlide()
+        assertSame(favorites.getChildAt(0), body.findFocus())
+        assertEquals(0, body.scrollY)
+        favorites.removeAllViews()
+        favorites.favoriteRows = 0 to 0
+        body.favoritesChanged()
+        layoutBody()
+        row.cardAt(0)!!.requestFocusFromTouch()
+        finishSlide()
+        assertTrue(body.scrollY > 0)
+        body.showStart()
+        finishSlide()
+        assertSame(entry, body.findFocus())
+        assertEquals(0, body.scrollY)
+    }
+
+    @Test
+    fun `Home from Featured or the grid focuses the first favorite while Back still restores its origin`() {
+        addFavorites(4, firstCount = 2)
+        val program = ContentProgram(1, "publisher", "Featured", "intent:#Intent;end")
+        header.show(program, "Publisher", Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888), null, crossfade = false)
+        layoutBody()
+        assertTrue(header.requestFocusFromTouch())
+        body.showStart()
+        assertTrue(favorites.getChildAt(0).isFocused)
+        val departed = favorites.getChildAt(3)
+        body.openGrid(departed)
+        finishSlide()
+        body.showStart()
+        finishSlide()
+        assertFalse(body.gridOpen)
+        assertTrue(favorites.getChildAt(0).isFocused)
+        body.openGrid(departed)
+        finishSlide()
+        assertSame(departed, body.closeGrid())
+    }
+
+    @Test
     fun `slide frames update the tile origin before frost or menus use it`() {
         addFavorites()
         val tile = favorites.getChildAt(0)

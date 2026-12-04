@@ -17,6 +17,7 @@ import com.luncher.launcher.outside.Stop
 import com.luncher.launcher.pictures.isWhole
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -25,7 +26,7 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
-/** One image per consumer job; no prefetch, disk cache or URL logging. */
+/** One image per consumer job, with bounded memory and encoded-source disk caches; no prefetch or URL logging. */
 class UriContentArtwork internal constructor(
     context: Context,
     private val outsideCalls: OutsideCalls,
@@ -37,8 +38,13 @@ class UriContentArtwork internal constructor(
         context, outsideCalls, { it.openConnection() as HttpURLConnection }, 10_000,
     )
 
-    private val resolver = context.applicationContext.contentResolver
+    private val appContext = context.applicationContext
+    private val resolver = appContext.contentResolver
+    // Resolve cacheDir only inside a job or its outside call, not during construction on main.
+    private val disk = ContentArtworkDiskCache(directory = { File(appContext.cacheDir, "content-artwork") })
     private data class Key(val uri: String, val width: Int, val height: Int)
+    private data class Decoded(val bitmap: Bitmap, val bytes: ByteArray, val fromDisk: Boolean)
+    private var retainedUris: Set<String>? = null
     private val cache = object : LruCache<Key, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: Key, value: Bitmap): Int = value.allocationByteCount
         // A view may still draw an evicted image, so eviction must not recycle it.
@@ -47,7 +53,9 @@ class UriContentArtwork internal constructor(
     override fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Bitmap? {
         if (stopped() || uri.length > MAX_URI || width !in 1..MAX_SIDE || height !in 1..MAX_SIDE || width.toLong() * height > MAX_PIXELS) return null
         val key = Key(uri, width, height)
-        cache.get(key)?.let { if (!it.isRecycled) return it else cache.remove(key) }
+        synchronized(cache) {
+            cache.get(key)?.let { if (!it.isRecycled) return it else cache.remove(key) }
+        }
         // A consumer may show a cached image at once, but a miss is always slow work in Jobs.
         if (Looper.myLooper() == Looper.getMainLooper()) return null
         val source = Uri.parse(uri)
@@ -58,19 +66,36 @@ class UriContentArtwork internal constructor(
         return try {
             // Includes opens, reads, DNS, redirects AND decode. No blocking operation on an
             // untrusted source can monopolize the single Jobs thread, even if it ignores stop.
-            val bitmap = outsideCalls.call(stop, timeoutMs, close = { it?.recycle() }, stopped = stopped) {
+            val loaded = outsideCalls.call(stop, timeoutMs, close = { it?.bitmap?.recycle() }, stopped = stopped) {
+                val cached = disk.read(uri, ended)
+                if (cached != null) {
+                    val bitmap = try {
+                        decode(cached, width, height, ended)
+                    } catch (_: IOException) {
+                        null
+                    } catch (_: RuntimeException) {
+                        null
+                    }
+                    if (bitmap != null) return@call Decoded(bitmap, cached, fromDisk = true)
+                }
+                checkRunning(ended)
                 val bytes = when (source.scheme) {
                     "http", "https" -> remote(URL(uri), ended)
                     else -> resolver.openInputStream(source)?.use { readBytes(it, ended) }
                 }
-                bytes?.let { decode(it, width, height, ended) }
+                bytes?.let { encoded -> decode(encoded, width, height, ended)?.let { Decoded(it, encoded, fromDisk = false) } }
             } ?: return null
+            // The outside worker only reads. Once Jobs has stopped waiting, that worker cannot
+            // write a source after a later catalog's retain has removed it.
+            if (!ended()) disk.keep(uri, if (loaded.fromDisk) null else loaded.bytes, ended)
             if (ended()) {
-                bitmap.recycle()
+                loaded.bitmap.recycle()
                 null
             } else {
-                cache.put(key, bitmap)
-                bitmap
+                synchronized(cache) {
+                    if (retainedUris?.contains(uri) != false) cache.put(key, loaded.bitmap)
+                }
+                loaded.bitmap
             }
         } catch (_: IOException) {
             null
@@ -82,6 +107,20 @@ class UriContentArtwork internal constructor(
         } finally {
             stop.stop()
         }
+    }
+
+    override fun retain(uris: Set<String>, stopped: () -> Boolean) {
+        if (Looper.myLooper() == Looper.getMainLooper() || stopped()) return
+        val retained = uris.toSet()
+        synchronized(cache) {
+            if (stopped()) return
+            retainedUris = retained
+            for (key in cache.snapshot().keys) {
+                if (stopped()) return
+                if (key.uri !in retained) cache.remove(key)
+            }
+        }
+        disk.retain(retained, stopped)
     }
 
     private fun remote(initial: URL, ended: () -> Boolean): ByteArray? {
@@ -182,7 +221,7 @@ class UriContentArtwork internal constructor(
         const val MAX_PIXELS = 1_048_576L
         const val MAX_SOURCE_SIDE = 16_384
         const val MAX_SOURCE_PIXELS = 20_000_000L
-        const val MAX_BYTES = 4 * 1024 * 1024
+        const val MAX_BYTES = ContentArtworkDiskCache.MAX_ENTRY_BYTES
         const val MAX_REDIRECTS = 3
         val REDIRECTS = setOf(301, 302, 303, 307, 308)
 

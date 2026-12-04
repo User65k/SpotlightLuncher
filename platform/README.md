@@ -35,7 +35,8 @@ platform/
     │   │   ├── content/
     │   │   │   ├── TvProviderContent.kt             TvContent: searchable preview channels and visible programs, read only in a cancellable job
     │   │   │   ├── PreferencesContentSettings.kt    ContentSettings: separate opt-ins, Watch Next filters, channel choices, row order and local program removals
-    │   │   │   ├── UriContentArtwork.kt             ContentArtwork<Bitmap>: one bounded local or remote image per job, with a bounded memory cache
+    │   │   │   ├── UriContentArtwork.kt             ContentArtwork<Bitmap>: one bounded local or remote image per job, with bounded memory and encoded-source disk caches
+    │   │   │   ├── ContentArtworkDiskCache.kt        validated encoded sources by hashed URI in cacheDir, shared across output sizes and process restarts
     │   │   │   ├── PackageManagerContentSourceImages.kt ContentSourceImages<Bitmap>: a publishing app's logo or icon fitted to a bounded square in a job
     │   │   │   └── AndroidContentLauncher.kt        ContentLauncher: a fresh VIEW intent restricted to the publishing package
     │   │   ├── images/
@@ -287,8 +288,9 @@ forbidden target returns false.
 app's network security policy (`:app` declares `INTERNET` and permits plain HTTP for publishers
 such as home media servers). HTTP is unencrypted; this does not disable HTTPS verification or
 allow an HTTPS-to-HTTP redirect. No `file:` or other schemes, URL
-credentials, HTTPS-to-HTTP redirects, prefetch, disk cache, cookies added by the adapter, or URL
-logging. A cached image can be returned on main; a cache miss there does no I/O. The in-memory
+credentials, HTTPS-to-HTTP redirects, prefetch, cookies added by the adapter, or URL
+logging. Only an in-memory image can be returned on main; a memory miss there does no I/O,
+even with a disk hit. Construction does not resolve or create the disk cache. The in-memory
 LRU holds at most 8 MiB, keyed by URI and display size. Eviction does not recycle an image a view
 may still show; consumers must not recycle a returned image while it is shared.
 
@@ -300,8 +302,35 @@ reads, DNS and decode run inside one shared outside call so a stalled source can
 single Jobs thread indefinitely. Cancellation stops waiting promptly, drops late results and
 stops the worker's next read; the connection's own timeouts still apply after the job leaves.
 
-Encoded bytes live only for that load. The picture library's structural `isWhole` checks run on
-those bytes before decoding, guarding old decoders against damaged PNGs without making a file.
+`ContentArtworkDiskCache` keeps the original encoded source in `cacheDir/content-artwork/`,
+one file per SHA-256 URI hash, not per output size or consumer. The cache adds no URI metadata
+to the original bytes; URL query parameters never enter a filename or log. A source is written
+only after both its structural check and a successful decode, and is shared by Watch Next, channels and
+Featured across process restarts. Each disk hit goes through the same bounded validation and
+decode path as a fetched source. A missing, corrupt, oversized or undecodable entry falls back
+to the original URI; a successful fetch replaces it. Cache read, write or access failures do not
+discard a successfully fetched image.
+
+The disk budget is 64 MiB, including room reserved for a write's temporary file. The oldest
+last successful disk read or write is evicted first until the next source fits; memory hits do
+not touch files. A write streams to a unique file in the same directory, then renames it in one
+step, so readers see a whole old or new source. Failed or stopped writes remove their temporary
+file; the next write or retention also collects temporary files left by a dead process.
+Mutations are serialized across adapter instances in one process; readers need no write lock. Sources
+stay keyed by URI until retention, eviction or Android's cache cleanup removes them; this is
+not a URL-freshness or HTTP-response cache.
+
+`retain(uris, stopped)` runs only in a consumer job and removes every unretained memory size
+and encoded source. Use the domain's full eligible-catalog URI union, not the visible rows or
+Featured subset ([retention](../domain/README.md#published-tv-content)). The adapter remembers
+the retained set so an older concurrent load cannot restore a removed source. Main-thread or
+already-stopped retention does nothing. Neither eviction nor retention recycles a bitmap a
+view may still show. All disk mutations, including hit timestamps, occur on the waiting job,
+never its outside worker: a worker abandoned on cancellation or timeout can only read, and
+cannot leave a late cache write after a newer catalog's cleanup.
+
+The picture library's structural `isWhole` checks run on the encoded bytes before decoding,
+guarding old decoders against damaged PNGs without making a validation file.
 Bounds are read first, then `BitmapFactory.inSampleSize` bounds decoded dimensions and pixels
 before allocation. A stoppable stream cancels decoding at its next read. The result is drawn
 into a tight ARGB_8888 bitmap preserving the source aspect ratio within the requested width and
@@ -309,7 +338,9 @@ height, each side at least one pixel. No transparent padding is added: card and 
 it, while Featured center-crops it. The intermediate bitmap is recycled. Invalid sources and
 failures return null. These
 listings' small images do not use the picture library's file-based orientation or working-copy
-pipeline, and leave no files to accumulate. `:app`'s `ContentArtworkPolicyTest` guards the merged
+pipeline. `UriContentArtworkTest` and `ContentArtworkDiskCacheTest` cover source reuse,
+retention, corruption, failed or stopped writes, eviction and concurrent atomic replacements.
+`:app`'s `ContentArtworkPolicyTest` guards the merged
 manifest's HTTP opt-in; its instrumented `ContentArtworkTest` decodes a bounded loopback HTTP
 poster through the real adapter and Android network policy, without another app or network
 service. Injected JVM HTTP connections alone cannot detect Android refusing cleartext traffic.

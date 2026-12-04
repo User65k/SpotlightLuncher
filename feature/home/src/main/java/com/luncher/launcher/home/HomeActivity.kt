@@ -76,6 +76,7 @@ class HomeActivity : Activity() {
     private lateinit var move: MoveMode
     private lateinit var wallpaper: HomeWallpaper
     private lateinit var working: HomeWorking
+    private var homeRequested = false
 
     /** The tiles' menu: made the first time a long press opens it. */
     private var menu: TileMenu? = null
@@ -201,6 +202,10 @@ class HomeActivity : Activity() {
     // read. Moving an app ended as it stopped.
     override fun onResume() {
         super.onResume()
+        if (homeRequested) {
+            homeRequested = false
+            body.showStart()
+        }
         content.resume()
         window.decorView.postDelayed(ownAnimations, OWN_ANIMATIONS_AFTER)
     }
@@ -240,7 +245,7 @@ class HomeActivity : Activity() {
         installedApps.removeListener(showAppChanges)
     }
 
-    // Home while the home screen is in front.
+    // Android delivers Home here from every screen, including a panel or another app.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         contentMenu?.dismiss()
@@ -249,7 +254,8 @@ class HomeActivity : Activity() {
         move.end()
         favoriteMove.end()
         content.endReordering()
-        body.closeGrid()
+        homeRequested = true // Repeat after onStart reconciles changes made while home was stopped.
+        body.showStart()
         arranged?.let(::showWhyEmpty)
     }
 
@@ -534,15 +540,37 @@ class HomeActivity : Activity() {
     // way on those that don't. On release, and only for a press that started here: not the end
     // of a press that closed something else.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode != KeyEvent.KEYCODE_MENU) return super.onKeyDown(keyCode, event)
+        if (keyCode != KeyEvent.KEYCODE_MENU && shortcutTile(keyCode) == null) return super.onKeyDown(keyCode, event)
         event.startTracking()
         return true
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode != KeyEvent.KEYCODE_MENU) return super.onKeyUp(keyCode, event)
-        if (event.isTracking && !event.isCanceled) openSettings()
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.isTracking && !event.isCanceled) openSettings()
+            return true
+        }
+        val tile = shortcutTile(keyCode) ?: return super.onKeyUp(keyCode, event)
+        if (event.isTracking && !event.isCanceled) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_INFO -> if (appInfoScreen.exists()) act(AppAction.Info, tile)
+                KeyEvent.KEYCODE_PROG_RED -> {
+                    val arranged = arranged ?: return true
+                    act(if (tile.app in arranged.favorites || tile.app in arranged.secondFavorites) AppAction.RemoveFavorite
+                        else AppAction.AddFavorite, tile)
+                }
+            }
+        }
         return true
+    }
+
+    /** App-only shortcuts never act on content cards, the gear, or an app being moved. */
+    private fun shortcutTile(keyCode: Int): AppTileView? {
+        if (moving || content.reordering) return null
+        if (keyCode != KeyEvent.KEYCODE_INFO && keyCode != KeyEvent.KEYCODE_PROG_RED) return null
+        if (keyCode == KeyEvent.KEYCODE_PROG_RED && !body.gridOpen) return null
+        val tile = window.decorView.findFocus() as? AppTileView ?: return null
+        return tile.takeIf { it.parent === if (body.gridOpen) tiles else favorites }
     }
 
     // Back on Android 15 (API 35) and older; onCreate handles Android 16, which lint doesn't see.

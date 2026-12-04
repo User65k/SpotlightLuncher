@@ -21,6 +21,7 @@ import com.luncher.domain.content.ContentCatalog
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentRow
+import com.luncher.domain.content.contentArtworkUris
 import com.luncher.domain.content.contentRows
 import com.luncher.domain.content.featuredPrograms
 import com.luncher.domain.content.identity
@@ -29,7 +30,7 @@ import com.luncher.domain.content.toggledChannel
 import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.LatestRequest
 
-/** Optional content only: no work, provider observer or layout change with both opt-ins off. */
+/** Optional content only: with both opt-ins off, only obsolete cached artwork is cleaned up. */
 internal class HomeContent(
     private val body: HomeBody,
     private val rows: LinearLayout,
@@ -40,6 +41,11 @@ internal class HomeContent(
     private val handler = Handler(Looper.getMainLooper())
     private val featured = HomeFeatured(body.findViewById(R.id.home_featured), body, graph, handler)
     private var request: LatestRequest? = null
+    private var artworkRetention: LatestRequest? = null
+    private enum class CatalogState { PENDING, CURRENT, EMPTY }
+    private var catalogState = CatalogState.PENDING
+    private data class Retention(val catalog: ContentCatalog, val preferences: ContentPreferences, val excluded: Set<String>)
+    private var retaining: Retention? = null
     private var started = false
     private var watching = false
 
@@ -113,6 +119,8 @@ internal class HomeContent(
     fun start() {
         if (started) return
         started = true
+        // The metadata kept for focus is not a fresh provider snapshot after a return.
+        catalogState = CatalogState.PENDING
         featured.start()
         resumed = false
         graph.contentSettings.addListener(settingsChanged)
@@ -141,6 +149,7 @@ internal class HomeContent(
         graph.contentSettings.removeListener(settingsChanged)
         unwatch()
         request?.stop()
+        cancelArtworkRetention()
         handler.removeCallbacks(updateVisible)
         body.viewTreeObserver.removeOnGlobalLayoutListener(layoutChanged)
         body.viewTreeObserver.removeOnScrollChangedListener(scrollChanged)
@@ -223,11 +232,14 @@ internal class HomeContent(
         if (!preferences.watchNextEnabled && !preferences.channelsEnabled) {
             unwatch()
             catalog = ContentCatalog()
+            catalogState = CatalogState.EMPTY
             render()
             return
         }
         val content = graph.tvContent
         if (!watching) {
+            catalogState = CatalogState.PENDING
+            cancelArtworkRetention()
             watching = true
             content.addListener(contentChanged)
             content.refresh()
@@ -238,14 +250,17 @@ internal class HomeContent(
         // Permission belongs to the settings screen. Home never opens a permission dialog.
         if (content.access() != ContentAccess.AVAILABLE) {
             catalog = ContentCatalog()
+            catalogState = CatalogState.EMPTY
             render()
             return
         }
+        if (catalogState == CatalogState.EMPTY) catalogState = CatalogState.PENDING
         // Apply source/type filters immediately; a provider refresh must not keep opted-out cards.
         render()
         val request = request ?: LatestRequest(graph.jobs, JobPriority.CONTENT) { handler.post(it) }.also { request = it }
         request.load({ stopped -> content.read(stopped) }) {
             catalog = it
+            catalogState = CatalogState.CURRENT
             render()
         }
     }
@@ -257,7 +272,34 @@ internal class HomeContent(
         }
     }
 
+    private fun cancelArtworkRetention() {
+        // Retry a cancelled cleanup when its catalog becomes current again, even if equal.
+        if (artworkRetention?.stop() == true) retaining = null
+    }
+
+    private fun retainArtwork() {
+        if (!started) return
+        if (catalogState == CatalogState.PENDING) {
+            cancelArtworkRetention()
+            return
+        }
+        // Ordering and source labels do not change eligibility. Never use rendered rows,
+        // visible cards or Featured's limited candidates as the cache's retained catalog.
+        val next = Retention(catalog, preferences.copy(channelOrder = emptyList()), excluded + body.context.packageName)
+        if (next == retaining) return
+        retaining = next
+        val request = artworkRetention ?: LatestRequest(graph.jobs, JobPriority.CONTENT) { handler.post(it) }
+            .also { artworkRetention = it }
+        request.load({ stopped ->
+            if (!stopped()) {
+                val uris = contentArtworkUris(next.catalog, next.preferences, next.excluded)
+                if (!stopped()) graph.contentArtwork.retain(uris, stopped)
+            }
+        }) { }
+    }
+
     private fun render() {
+        retainArtwork()
         val names = sources.mapValues { it.value.name }
         featured.show(featuredPrograms(catalog, preferences, excluded + body.context.packageName), names)
         val next = contentRows(catalog, preferences, body.context.getString(R.string.home_content_watch_next), names,

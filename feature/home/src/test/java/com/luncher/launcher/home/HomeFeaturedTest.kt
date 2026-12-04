@@ -90,6 +90,22 @@ class HomeFeaturedTest {
     }
 
     @Test
+    fun `slideshow selection visibility filtering and stopping never own shared cache retention`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        f.start(listOf(first))
+        f.complete()
+        f.controller.show(emptyList(), emptyMap())
+        f.controller.layout()
+        f.complete()
+        f.controller.stop()
+        f.jobs.runAll()
+        f.idle()
+        assertTrue("only HomeContent has the complete eligible catalog", f.artwork.retained.isEmpty())
+        assertTrue("fake fixtures remain reusable after the consumer closes", f.artwork.images.containsKey(checkNotNull(first.posterUri)))
+    }
+
+    @Test
     fun `initial poster and source logo must both finish and be delivered before anything appears`() {
         val f = fixture
         val first = f.poster(program(1))
@@ -1318,6 +1334,10 @@ class HomeFeaturedTest {
                     val result = artwork.load(uri, width, height, stopped)
                     duringArtwork?.invoke(artwork.requests.last(), stopped)
                     return result // a deliberately noncooperative decode may still return an old bitmap
+                }
+                override fun retain(uris: Set<String>, stopped: () -> Boolean) {
+                    assertTrue("Cache retention runs only in a job", jobs.running)
+                    artwork.retain(uris, stopped)
                 }
             }
             override val contentSourceImages = object : ContentSourceImages<Bitmap> {

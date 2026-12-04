@@ -142,6 +142,14 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         return target
     }
 
+    /** Home always returns to the startup surface; Back keeps its separate departed favorite. */
+    fun showStart() {
+        closeGrid()
+        (favorites.getChildAt(0) ?: appsEntry).requestFocus()
+        scroller.forceFinished(true)
+        scrollTo(0, 0)
+    }
+
     private fun favoriteReturn(): View? = if (returnEntry && favorites.childCount == 0) appsEntry
         else findTile(favorites, returnApp, returnIndex) ?: appsEntry
 
