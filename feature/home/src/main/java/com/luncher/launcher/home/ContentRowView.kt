@@ -261,7 +261,6 @@ internal class ContentCardView(
         else (tileSize.height * posterRatio).roundToInt()).coerceIn(1, tileSize.width.coerceAtLeast(1)) + 2 * frame
     private val title = contentText(context, program.title, 16f).apply {
         id = R.id.home_content_title
-        ellipsize = TextUtils.TruncateAt.MARQUEE
         marqueeRepeatLimit = -1
         isFocusable = false
     }
@@ -357,7 +356,7 @@ internal class ContentCardView(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) okHold.cancel()
-        title.isSelected = gainFocus && hasWindowFocus()
+        titleMarquee(gainFocus && hasWindowFocus())
         contentDescription = if (gainFocus) focusedLabel else label
         // An ancestor switching to a sibling clears this card's focus without clearChildFocus
         // reaching its row. Follow the actual focus change, with the row's callback made once.
@@ -367,11 +366,13 @@ internal class ContentCardView(
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (!hasWindowFocus) okHold.cancel()
-        title.isSelected = hasWindowFocus && isFocused
+        titleMarquee(hasWindowFocus && isFocused)
     }
 
+    private fun titleMarquee(active: Boolean) = title.marquee(active)
+
     override fun onDetachedFromWindow() {
-        title.isSelected = false
+        titleMarquee(false)
         okHold.cancel()
         super.onDetachedFromWindow()
     }

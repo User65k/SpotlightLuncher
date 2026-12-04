@@ -10,6 +10,7 @@ import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -83,6 +84,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -363,6 +365,30 @@ class HomeContentTest {
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForCard(channelRow(1), 101)
 
+            var originalRows = emptyList<View>()
+            lateinit var movingCard: View
+            var focusLosses = 0
+            val focusChanged = ViewTreeObserver.OnGlobalFocusChangeListener { previous, next ->
+                if (previous === movingCard && next !== movingCard) focusLosses++
+            }
+            scenario.onActivity { activity ->
+                val rows = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows)
+                originalRows = (0 until rows.childCount).map { rows.getChildAt(it) }
+                movingCard = rows.findViewWithTag<ViewGroup>(channelRow(1)).findViewWithTag("$source:101")
+                activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener(focusChanged)
+            }
+            fun assertRowsAndFocusSurvive() = scenario.onActivity { activity ->
+                val rows = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows)
+                for (original in originalRows) {
+                    assertSame("Reordering must keep each row view", original, rows.findViewWithTag<View>(original.tag))
+                }
+                assertSame("Reordering must keep the focused card", movingCard,
+                    rows.findViewWithTag<ViewGroup>(channelRow(1)).findViewWithTag<View>("$source:101"))
+                assertSame("The moved card must keep focus", movingCard, activity.currentFocus)
+                assertEquals("Swapping rows must not briefly move focus elsewhere", 0, focusLosses)
+                assertTrue(movingCard.hasWindowFocus())
+            }
+
             saveScreen("home_channel_first")
             pressLeftWithRepeat()
             waitForCard(channelRow(1), 101)
@@ -377,21 +403,39 @@ class HomeContentTest {
             waitForContentRows("watch_next", channelRow(2), channelRow(1), channelRow(3))
             val middle = initial.copy(channelOrder = listOf(second, empty, hidden, first, third))
             scenario.onActivity { assertEquals(middle, settings.read()) }
+            assertRowsAndFocusSurvive()
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForCard(channelRow(1), 101)
             waitForContentRows("watch_next", channelRow(2), channelRow(3), channelRow(1))
             val last = initial.copy(channelOrder = listOf(second, empty, hidden, third, first))
             scenario.onActivity { assertEquals(last, settings.read()) }
+            assertRowsAndFocusSurvive()
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForCard(channelRow(1), 101)
             waitForContentRows("watch_next", channelRow(2), channelRow(3), channelRow(1))
             scenario.onActivity { assertEquals(last, settings.read()) }
+            assertRowsAndFocusSurvive()
             press(KeyEvent.KEYCODE_DPAD_UP)
             waitForCard(channelRow(1), 101)
             waitForContentRows("watch_next", channelRow(2), channelRow(1), channelRow(3))
             scenario.onActivity { assertEquals(middle, settings.read()) }
+            assertRowsAndFocusSurvive()
 
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard(channelRow(1), 101)
+            scenario.onActivity { activity ->
+                val rows = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows)
+                val above = rows.findViewWithTag<ViewGroup>(channelRow(2)).findViewWithTag<View>("$source:201")
+                val below = rows.findViewWithTag<ViewGroup>(channelRow(3)).findViewWithTag<View>("$source:301")
+                assertSame(above, movingCard.focusSearch(View.FOCUS_UP))
+                assertSame(below, movingCard.focusSearch(View.FOCUS_DOWN))
+                assertSame(movingCard, above.focusSearch(View.FOCUS_DOWN))
+                assertSame(movingCard, below.focusSearch(View.FOCUS_UP))
+                activity.window.decorView.viewTreeObserver.removeOnGlobalFocusChangeListener(focusChanged)
+            }
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(3), 301)
+            press(KeyEvent.KEYCODE_DPAD_UP)
             waitForCard(channelRow(1), 101)
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
             waitForCard(channelRow(1), 102)
@@ -687,6 +731,14 @@ class HomeContentTest {
         }
     }
 
+    private fun assertTitleEllipsized(title: TextView) {
+        assertFalse("An inactive title must not be selected for marquee", title.isSelected)
+        assertEquals(TextUtils.TruncateAt.END, title.ellipsize)
+        val layout = checkNotNull(title.layout)
+        assertEquals(1, layout.lineCount)
+        assertTrue("An overflowing inactive title must show an ellipsis", layout.getEllipsisCount(0) > 0)
+    }
+
     @Test
     fun longContentTitles_scrollWithFocus_andStopUnderTheCardsMenu() {
         val original = cardDetailsCatalog()
@@ -699,28 +751,47 @@ class HomeContentTest {
         launchWithContent(catalog = catalog).use { scenario ->
             downIntoContent(scenario)
             assertTitleScrolls(scenario, "watch_next", 1, "watch-next-title-focused")
+            scenario.onActivity { activity ->
+                val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>("watch_next")
+                assertTitleEllipsized(row.findViewWithTag<View>("$source:2").findViewById(HomeR.id.home_content_title))
+            }
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
             waitForCard("watch_next", 2)
             scenario.onActivity { activity ->
                 val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>("watch_next")
-                assertFalse(row.findViewWithTag<View>("$source:1").findViewById<TextView>(HomeR.id.home_content_title).isSelected)
+                assertTitleEllipsized(row.findViewWithTag<View>("$source:1").findViewById(HomeR.id.home_content_title))
             }
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForCard(channelRow, 102)
+            scenario.onActivity { activity ->
+                val rows = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows)
+                val watchNext = rows.findViewWithTag<ViewGroup>("watch_next")
+                assertTitleEllipsized(watchNext.findViewWithTag<View>("$source:2").findViewById(HomeR.id.home_content_title))
+                val channel = rows.findViewWithTag<ViewGroup>(channelRow)
+                assertTitleEllipsized(channel.findViewWithTag<View>("$source:101").findViewById(HomeR.id.home_content_title))
+            }
             assertTitleScrolls(scenario, channelRow, 102, "channel-title-focused")
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForCard(channelRow, 101)
+            scenario.onActivity { activity ->
+                val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
+                assertTitleEllipsized(row.findViewWithTag<View>("$source:102").findViewById(HomeR.id.home_content_title))
+            }
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard(channelRow, 102)
             longPressOk()
             waitForRemoveInMenu()
             scenario.onActivity { activity ->
                 val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
-                assertFalse(row.findViewWithTag<View>("$source:102").findViewById<TextView>(HomeR.id.home_content_title).isSelected)
+                val card = row.findViewWithTag<View>("$source:102")
+                assertTrue(card.hasFocus())
+                assertFalse("A card under its menu must lose window focus", card.hasWindowFocus())
+                assertTitleEllipsized(card.findViewById(HomeR.id.home_content_title))
                 assertTrue(launcher.opened.isEmpty())
             }
             pressInMenu(KeyEvent.KEYCODE_BACK)
             waitForCard(channelRow, 102)
-            scenario.onActivity { activity ->
-                val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
-                assertTrue(row.findViewWithTag<View>("$source:102").findViewById<TextView>(HomeR.id.home_content_title).isSelected)
-            }
+            assertTitleScrolls(scenario, channelRow, 102, "channel-title-after-menu")
         }
     }
 

@@ -92,7 +92,8 @@ channels can be toggled before their apps add content. Published channels are on
 unless you turn them off; the **App channels** master switch controls whether they show.
 On the home screen, a left chevron appears beside a channel's first card. Press **Left** to
 reorder that row: **Up/Down** moves it among the shown channels, **Left** hides it, and **Right**,
-**OK** or **Back** ends moving. Delete and move icons replace the chevron while moving. Re-enable
+**OK** or **Back** ends moving. Rows slide past each other as they swap positions. Delete and move
+icons replace the chevron while moving. Re-enable
 a hidden row in **Settings → TV content → Channels**. Watch Next stays above the app channels.
 In Channels, press **Right** on a channel, then **Up/Down** to reorder it; **Left**, **OK** or
 **Back** ends moving. These choices affect only Luncher. Watch Next also has Continue watching,
@@ -101,8 +102,8 @@ duration. Both features are off by default, and require Android 8.0 or newer wit
 TV listings provider.
 
 Content cards use the app grid's image size and spacing, keeping the publisher's poster proportions,
-including narrow portrait posters, without cropping them to landscape. Long titles scroll while
-their card is focused. Channel headings identify the source app instead of repeating it under
+including narrow portrait posters, without cropping them to landscape. Long titles end in an
+ellipsis and scroll while their card is focused. Channel headings identify the source app instead of repeating it under
 every card. A two-line area below the channel row shows only the focused card's description and
 clears when focus leaves, without moving the row.
 

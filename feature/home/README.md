@@ -478,8 +478,13 @@ from reaching its views.
 controls, individual channel choices and ordering, and Watch Next types. The screen passes source names and excludes Luncher and packages
 whose launchable activities are all hidden. It renders only the domain's bounded rows and cards.
 A card's title and the Watch Next source label use the same outlined text as the top bar.
-Long titles use Android's repeating marquee only while the card and its window have focus;
-opening a menu or leaving the card stops it without changing the row's geometry.
+Long titles end in an ellipsis without focus and use Android's repeating marquee only while the
+card and its window have focus; opening a menu or leaving the card restores the ellipsis without
+changing the row's geometry. The marquee's outline follows both scrolling copies through
+`TextView`, tinted with a solid shader so Android 16's paint copies keep the stroke dark. Switching
+modes rebuilds an already-laid-out one-line title within its own bounds, without laying out its
+ancestors and cancelling the body's normal smooth scroll. Real text, font and size changes still
+request layout normally.
 Channel cards omit the visible source label because their heading already identifies the app;
 the source stays in each card's accessibility label. A channel row with any descriptions reserves
 one full-width, fixed two-line description area below its cards. Only the focused card supplies
@@ -517,7 +522,10 @@ Each `ContentRowView` scrolls horizontally without wrapping at its ends. Up and 
 rows. A channel's first focused card shows `icon_chevron_back` at the physical screen's left edge,
 independent of the strip's horizontal scroll. Left enters row reordering: `icon_trash` and
 `expand_all` replace the chevron, Up/Down swap the channel with the adjacent shown channel,
-Left hides it, and Right, OK or Back ends editing. The first card keeps focus as its row moves;
+Left hides it, and Right, OK or Back ends editing. The swapped rows slide to their new positions,
+keeping their card views, focus and loaded artwork; another arrow continues from the positions
+currently drawn. The body scrolls with the swap instead of jumping to its end. Focus navigation
+uses each row's current index after a move. The first card keeps focus as its row moves;
 Watch Next is never editable. `HomeContent` forwards moves to the domain's `movedChannel` and
 hides through the existing individual channel choice, so settings and home share one saved
 order and visibility without changing the publisher's lists. A held Left cannot hide on entry,
@@ -548,15 +556,17 @@ cards cancel their requests and release their bitmaps; home stopping does that f
 and clears the shared placeholders. Only metadata and focus survive a return.
 
 `ContentCardViewTest` checks playback fractions, invalid times, unknown duration, flush clipped
-progress, grid-sized poster proportions, focused-only title marquees, accessible source labels
-and short/held OK behavior.
+progress, grid-sized poster proportions, inactive title ellipses, focused-only title marquees,
+accessible source labels and short/held OK behavior. `OutlinedTextViewTest` compares the marquee's
+fill and outline pixels with ordinary text through scrolling and repetition on API 28, 33 and 36.
 `ContentRowViewTest` checks mixed-shape alignment and focus targets, the fixed description slot,
 clearing it on focus loss or row replacement, focused-only accessible descriptions, and actual
 edge-indicator pixels in and out of row reordering, after scrolling and in RTL.
 `HomeContentTest` checks synchronous and posted initial refresh notifications, cache-port
 separation, jobs, lifecycle cancellation (queued, running and
 already-posted results), filters, focus handoffs and restoration, already-scrolled row coordinates,
-app and channel move modes, safe key releases, channel hiding and loss during editing, launching,
+app and channel move modes, animated swaps with unequal row heights, rapid reversals, retained
+cards and artwork, safe key releases, channel hiding and loss during editing, launching,
 artwork fallback and visible images reused while scrolling. `HomeContentLayoutTest`
 checks the grid stays unchanged and focused cards stay visible on every supported TV and in each
 language, on API 33 and 36. `ContentRowScreenshotTest` captures the first-card chevron, row

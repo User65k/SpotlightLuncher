@@ -13,6 +13,7 @@ import android.widget.TextView
 import com.luncher.domain.apps.LaunchableApp
 import com.luncher.domain.appearance.TileGeometry
 import com.luncher.domain.layout.TileLayouts
+import kotlin.math.roundToInt
 
 /**
  * Favorites share the first viewport with a ready Featured header; content follows below it.
@@ -54,6 +55,25 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
     val contentHasFocus: Boolean get() = !gridOpen && (rows.hasFocus() || featured.hasFocus())
     var scrolled: ((Int) -> Unit)? = null
     var pageChanged: (() -> Unit)? = null
+    private var contentReorder = false
+    private var reorderFrom = 0
+    private var reorderTo = 0
+
+    /** Rows and viewport share one animation clock, including after an image requests layout. */
+    fun beginContentReorder() {
+        scroller.forceFinished(true)
+        contentReorder = true
+        reorderFrom = scrollY
+        reorderTo = scrollY
+    }
+
+    fun scrollContentReorder(progress: Float) {
+        if (contentReorder) scrollTo(0, reorderFrom + ((reorderTo - reorderFrom) * progress).roundToInt())
+    }
+
+    fun endContentReorder() {
+        contentReorder = false
+    }
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -257,7 +277,8 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         translatePages()
         scroller.forceFinished(true)
         val focused = findFocus()
-        if (focused != null) showFocus(focused, animate = false)
+        if (focused != null && contentReorder) reorderTo = focusScroll(focused, reorderTo) ?: reorderTo
+        else if (focused != null) showFocus(focused, animate = false)
         else scrollTo(0, if (gridOpen) 0 else scrollY.coerceIn(0, rows.measuredHeight))
     }
 
@@ -295,26 +316,30 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
 
     override fun requestChildFocus(child: View, focused: View) {
         super.requestChildFocus(child, focused)
+        endContentReorder()
         if (!isLayoutRequested) showFocus(focused, animate = true)
     }
 
-    private fun showFocus(focused: View, animate: Boolean) {
-        val target = if (gridOpen || favorites.hasFocus() || appsEntry.hasFocus() || featured.hasFocus()) {
+    private fun focusScroll(focused: View, from: Int): Int? {
+        return if (gridOpen || favorites.hasFocus() || appsEntry.hasFocus() || featured.hasFocus()) {
             0
         } else {
             var row: View = focused
             while (row.parent is View && row.parent !== rows && row !== rows) row = row.parent as View
-            if (row.parent !== rows) return
+            if (row.parent !== rows) return null
             // These are body content coordinates, independent of the body's current scroll.
             val top = rows.top + row.top
             val bottom = top + row.height
-            val from = if (scroller.isFinished) scrollY else scroller.finalY
             when {
                 top < from -> top
                 bottom > from + height -> bottom - height
                 else -> from
             }.coerceIn(0, rows.measuredHeight)
         }
+    }
+
+    private fun showFocus(focused: View, animate: Boolean) {
+        val target = focusScroll(focused, if (scroller.isFinished) scrollY else scroller.finalY) ?: return
         if (target == scrollY) {
             scroller.forceFinished(true)
             return
@@ -352,6 +377,7 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
     }
 
     override fun onDetachedFromWindow() {
+        endContentReorder()
         scroller.forceFinished(true)
         slide.forceFinished(true)
         sliding = false

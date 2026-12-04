@@ -38,6 +38,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowChoreographer
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = TV_1080P)
@@ -199,6 +200,7 @@ class ContentCardViewTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [28, 33, 36])
     fun `long Watch Next and channel titles marquee only on the focused card in the focused window`() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -213,12 +215,41 @@ class ContentCardViewTest {
                 focusFrontWindow()
                 val title = card.findViewById<TextView>(R.id.home_content_title)
                 assertTrue(outside.requestFocus())
-                assertEquals(TextUtils.TruncateAt.MARQUEE, title.ellipsize)
+                // Finish the host's initial layout before checking synchronous focus changes.
+                val display = parent.resources.displayMetrics
+                parent.measure(View.MeasureSpec.makeMeasureSpec(display.widthPixels, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(display.heightPixels, View.MeasureSpec.EXACTLY))
+                parent.layout(0, 0, parent.measuredWidth, parent.measuredHeight)
+                assertFalse(parent.isLayoutRequested)
+                assertEquals(TextUtils.TruncateAt.END, title.ellipsize)
                 assertEquals(-1, title.marqueeRepeatLimit)
                 assertFalse(title.isSelected)
                 assertFalse(title.isFocusable)
                 assertTrue("fixture overflows the title", title.paint.measureText(title.text.toString()) > title.width)
+                assertTrue("inactive overflow has an ellipsis", title.layout.getEllipsisCount(0) > 0)
+                val geometry = listOf(card.width, card.height, title.left, title.top, title.width, title.height)
+                fun checkTitle(active: Boolean) {
+                    assertEquals(if (active) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END, title.ellipsize)
+                    assertEquals(active, title.isSelected)
+                    assertFalse("title mode must not interrupt its parent's scroll", parent.isLayoutRequested)
+                    assertFalse(card.isLayoutRequested)
+                    assertFalse(title.isLayoutRequested)
+                    assertNotNull("the title rebuilds its text layout locally", title.layout)
+                    if (!active) {
+                        // No ancestor layout should be needed to stop the old marquee.
+                        val marquee = ReflectionHelpers.getField<Any?>(title, "mMarquee")
+                        if (marquee != null) assertTrue("inactive marquee stops immediately",
+                            ReflectionHelpers.callInstanceMethod<Boolean>(marquee, "isStopped"))
+                    }
+
+                    assertEquals("focus changes neither the card nor its title slot", geometry,
+                        listOf(card.width, card.height, title.left, title.top, title.width, title.height))
+                    assertEquals("only inactive overflow is ellipsized", !active, title.layout.getEllipsisCount(0) > 0)
+                    if (active) assertEquals(card, parent.findFocus())
+                    assertFalse(title.isFocusable)
+                }
                 assertTrue(card.requestFocus())
+                checkTitle(true)
                 assertTrue("type=$type cardWindowFocus=${card.hasWindowFocus()}", title.isSelected)
                 assertEquals(card, parent.findFocus())
                 val before = Bitmap.createBitmap(title.width, title.height, Bitmap.Config.ARGB_8888)
@@ -238,9 +269,14 @@ class ContentCardViewTest {
                 }
                 card.onWindowFocusChanged(false)
                 assertFalse("a menu over the card pauses the title", title.isSelected)
+                checkTitle(false)
                 card.onWindowFocusChanged(true)
-                assertTrue(title.isSelected)
+                checkTitle(true)
                 assertTrue(outside.requestFocus())
+                checkTitle(false)
+                assertEquals(outside, parent.findFocus())
+                parent.removeView(card)
+                assertEquals(TextUtils.TruncateAt.END, title.ellipsize)
                 assertFalse(title.isSelected)
             }
         } finally {
@@ -272,6 +308,7 @@ class ContentCardViewTest {
             image.recycle()
         }
     }
+
 
     @Test
     fun `short OK opens the program once and never long clicks`() {

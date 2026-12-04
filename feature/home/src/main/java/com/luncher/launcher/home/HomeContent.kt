@@ -1,5 +1,8 @@
 package com.luncher.launcher.home
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
@@ -61,6 +64,37 @@ internal class HomeContent(
     private val placeholders = ArrayList<Placeholder>()
     private val rowBounds = Rect()
     private val updateVisible = Runnable { updateArtwork() }
+    private var rowPositions: Map<ContentRowView, Float>? = null
+    private var rowOffsets: FloatArray? = null
+    private val rowSlide = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 200
+        addUpdateListener { animation ->
+            val offsets = rowOffsets ?: return@addUpdateListener
+            val progress = animation.animatedFraction
+            for (index in views.indices) views[index].translationY = offsets[index] * (1f - progress)
+            body.scrollContentReorder(progress)
+        }
+        addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                rowOffsets = null
+                body.endContentReorder()
+                scheduleArtwork()
+            }
+        })
+    }
+    private val slideRows = object : ViewTreeObserver.OnPreDrawListener {
+        override fun onPreDraw(): Boolean {
+            rows.viewTreeObserver.removeOnPreDrawListener(this)
+            val positions = rowPositions ?: return true
+            rowPositions = null
+            rowOffsets = FloatArray(views.size) { index ->
+                val row = views[index]
+                ((positions[row] ?: row.top.toFloat()) - row.top).also { row.translationY = it }
+            }
+            rowSlide.start()
+            return true
+        }
+    }
     private val layoutChanged = ViewTreeObserver.OnGlobalLayoutListener { featured.layout(); scheduleArtwork() }
     private val scrollChanged = ViewTreeObserver.OnScrollChangedListener { featured.layout(); scheduleArtwork() }
     private val settingsChanged: () -> Unit = { refresh() }
@@ -69,6 +103,7 @@ internal class HomeContent(
     init {
         body.pageChanged = {
             endReordering()
+            finishRowSlides()
             featured.layout()
             clearArtwork()
             scheduleArtwork()
@@ -100,6 +135,7 @@ internal class HomeContent(
         if (!started) return
         started = false
         endReordering()
+        finishRowSlides()
         keyUntilUp = KeyEvent.KEYCODE_UNKNOWN
         featured.stop()
         graph.contentSettings.removeListener(settingsChanged)
@@ -123,6 +159,7 @@ internal class HomeContent(
 
     fun geometry(value: TileGeometry) {
         if (geometry == value) return
+        finishRowSlides()
         geometry = value
         for (row in views) row.tileGeometry = value
     }
@@ -229,6 +266,8 @@ internal class HomeContent(
             scheduleArtwork()
             return
         }
+        if (reorderRows(next)) return
+        finishRowSlides()
         val focused = rows.findFocus() as? ContentCardView
         val oldRow = if (focused == null) null else views.firstOrNull { focused in it.cards }
         val focusedRow = oldRow?.row?.id
@@ -240,8 +279,9 @@ internal class HomeContent(
         rows.removeAllViews()
         rendered = next
         renderedSources = sources
-        views = next.mapIndexed { index, row ->
+        views = next.map { row ->
             ContentRowView(body.context, row, names, graph, handler) { direction, column ->
+                val index = views.indexOfFirst { it.row.id == row.id }
                 when {
                     direction == View.FOCUS_UP && index == 0 -> body.returnToGrid() ?: settingsEntry
                     direction == View.FOCUS_UP -> views.getOrNull(index - 1)?.cardAt(column)
@@ -268,6 +308,36 @@ internal class HomeContent(
         }
         body.requestLayout()
         scheduleArtwork()
+    }
+
+    /** A saved order changes positions, not cards, focus, loaded images or pending image jobs. */
+    private fun reorderRows(next: List<ContentRow>): Boolean {
+        if (sources != renderedSources || next.size != views.size) return false
+        val ordered = next.map { row -> views.firstOrNull { it.row == row } ?: return false }
+        val animate = reordering && rows.isLaidOut
+        if (animate) {
+            // Include the in-flight translation so a fast second arrow never snaps a row back.
+            rowPositions = views.associateWith { it.y }
+            rowSlide.cancel()
+            rows.viewTreeObserver.removeOnPreDrawListener(slideRows)
+            rows.viewTreeObserver.addOnPreDrawListener(slideRows)
+        } else finishRowSlides()
+        views = ordered
+        rendered = next
+        // Moving children to the end reorders them without detaching the focused card's window.
+        for (row in views) rows.bringChildToFront(row)
+        if (animate) body.beginContentReorder()
+        body.requestLayout()
+        scheduleArtwork()
+        return true
+    }
+
+    private fun finishRowSlides() {
+        rows.viewTreeObserver.removeOnPreDrawListener(slideRows)
+        rowPositions = null
+        rowSlide.cancel()
+        body.endContentReorder()
+        for (row in views) row.translationY = 0f
     }
 
     private fun scheduleArtwork() {

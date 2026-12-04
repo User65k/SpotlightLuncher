@@ -34,6 +34,7 @@ import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.ManualJobs
 import com.luncher.launcher.apps.BannerImages
 import com.luncher.launcher.testing.TV_1080P
+import com.luncher.launcher.testing.focusFrontWindow
 import com.luncher.launcher.ui.MenuDialog
 import com.luncher.launcher.ui.R as UiR
 import java.time.Duration
@@ -43,6 +44,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,6 +54,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -155,6 +158,33 @@ class HomeContentTest {
         }
     }
 
+    @After
+    fun resumeFrames() {
+        ShadowChoreographer.setPaused(false)
+    }
+
+    private fun pauseFrames() {
+        // Otherwise idle drains Choreographer's future frames and finishes the whole slide.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+    }
+
+    private fun advanceSlide(frames: Int) {
+        repeat(frames) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            home.body().computeScroll()
+        }
+    }
+
+    private fun layoutContentSlide() {
+        // Paused frames need the layout phase before the pre-draw that starts the row slide.
+        val body = home.body()
+        body.measure(View.MeasureSpec.makeMeasureSpec(body.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(body.height, View.MeasureSpec.EXACTLY))
+        body.layout(body.left, body.top, body.right, body.bottom)
+        body.viewTreeObserver.dispatchOnPreDraw()
+    }
+
     private fun start(): org.robolectric.android.controller.ActivityController<HomeActivity> {
         val favorites = installed.apps.sortedBy { it.label }.map { it.launchable }
         arrangements.arrangement = arrangements.read().copy(favorites = favorites.take(5), secondFavorites = favorites.drop(5))
@@ -242,6 +272,147 @@ class HomeContentTest {
         assertTrue(home.rows()[2].cards.first().isFocused)
         assertNull(opened)
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `title focus changes preserve the normal smooth scroll into between and out of content rows`() {
+        useManyRows()
+        enable()
+        val controller = start()
+        settle()
+        focusFrontWindow()
+        val body = home.body()
+        val first = home.rows()[0].cards.first()
+        val second = home.rows()[2].cards.first()
+        val favorite = home.grid().getChildAt(0)
+        pauseFrames()
+        for (next in listOf(first, second, first, favorite)) {
+            val from = body.scrollY
+            next.requestFocusFromTouch()
+            if (next is ContentCardView) {
+                assertTrue("exercise the focused-window marquee", next.findViewById<TextView>(R.id.home_content_title).isSelected)
+            }
+            assertFalse("changing title mode must not request the body's layout", body.isLayoutRequested)
+            idle()
+            layoutContentSlide()
+            assertEquals("focus must not jump to the scroll target", from, body.scrollY)
+            advanceSlide(6)
+            val middle = body.scrollY
+            settle()
+            val to = body.scrollY
+            assertTrue("scroll must have advanced partway from $from to $to, was $middle",
+                middle in (minOf(from, to) + 1) until maxOf(from, to))
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `channel reordering slides the existing rows without replacing their cards or artwork`() {
+        useManyRows()
+        catalog = catalog.copy(
+            // Its Watch Next copy excludes this poster from Featured's larger image requests.
+            watchNext = catalog.watchNext.map { if (it.id == 1L) it.copy(contentId = "held") else it },
+            channels = catalog.channels.map {
+                if (it.id == 1L) it.copy(programs = it.programs.map { program ->
+                    program.copy(description = "Details", posterUri = "content://posters/held", contentId = "held")
+                }) else it
+            },
+        )
+        artwork["content://posters/held"] = Bitmap.createBitmap(19, 13, Bitmap.Config.ARGB_8888)
+        enable()
+        val controller = start()
+        settle()
+        val before = home.rows()
+        val held = before[1]
+        val neighbor = before[2]
+        val card = held.cards.first()
+        card.requestFocusFromTouch()
+        settle()
+        // Leave a real poster job pending while its differently sized placeholder is shown.
+        val image = Bitmap.createBitmap(card.artworkWidth, card.artworkHeight, Bitmap.Config.ARGB_8888)
+        card.clearArtwork()
+        card.showArtwork(image)
+        idle()
+        pauseFrames()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        val heldTop = held.top
+        val neighborTop = neighbor.top
+        val scroll = home.body().scrollY
+
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        layoutContentSlide()
+
+        assertSame(held, home.rows()[2])
+        assertSame(neighbor, home.rows()[1])
+        assertSame(before[0], home.rows()[0])
+        assertSame(before[3], home.rows()[3])
+        assertTrue(card.isFocused)
+        assertSame(image, card.bitmap())
+        assertEquals(heldTop.toFloat(), held.y, 0.01f)
+        assertEquals(neighborTop.toFloat(), neighbor.y, 0.01f)
+        assertTrue(held.translationY < 0f)
+        assertTrue(neighbor.translationY > 0f)
+        assertEquals("the viewport must not jump ahead of the rows", scroll, home.body().scrollY)
+        val offset = held.translationY
+        val screenTop = held.y - home.body().scrollY
+        advanceSlide(6)
+        assertTrue("the slide must be between $offset and zero, was ${held.translationY}",
+            held.translationY > offset && held.translationY < 0f)
+        assertEquals("the focused row and viewport must use the same progress", screenTop,
+            held.y - home.body().scrollY, 1f)
+        val middleScroll = home.body().scrollY
+        val middleTop = held.y
+        // A newly delivered poster requests layout while rows and viewport are still sliding.
+        assertTrue("the moving card stays on screen", card.isOnScreen())
+        jobs.runAll()
+        idle()
+        home.body().requestLayout()
+        layoutContentSlide()
+        assertSame("the pending poster was delivered", artwork["content://posters/held"], card.bitmap())
+        assertEquals(middleScroll, home.body().scrollY)
+        assertEquals(middleTop, held.y, 0.01f)
+        advanceSlide(2)
+        assertEquals(screenTop, held.y - home.body().scrollY, 1f)
+        settle()
+        assertTrue(home.rows().all { it.translationY == 0f })
+        assertEquals(heldTop + neighbor.height, held.top)
+        assertEquals(heldTop, neighbor.top)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertSame(neighbor.cards.first(), card.focusSearch(View.FOCUS_UP))
+        assertSame(before[3].cards.first(), card.focusSearch(View.FOCUS_DOWN))
+        assertSame(card, neighbor.cards.first().focusSearch(View.FOCUS_DOWN))
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a rapid channel move continues from the displayed positions and stopping clears the slide`() {
+        useManyRows()
+        enable()
+        val controller = start()
+        settle()
+        val held = home.rows()[1]
+        held.cards.first().requestFocusFromTouch()
+        settle()
+        pauseFrames()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        layoutContentSlide()
+        advanceSlide(5)
+        val positions = home.rows().associateWith { it.y }
+        val scroll = home.body().scrollY
+
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        layoutContentSlide()
+
+        assertSame(held, home.rows()[1])
+        assertTrue(held.cards.first().isFocused)
+        for ((row, top) in positions) assertEquals(top, row.y, 0.01f)
+        assertEquals(scroll, home.body().scrollY)
+        controller.pause().stop()
+        assertTrue(home.rows().all { it.translationY == 0f })
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(home.rows().all { it.translationY == 0f })
+        controller.destroy()
     }
 
     @Test
