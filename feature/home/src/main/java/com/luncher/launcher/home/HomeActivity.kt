@@ -248,6 +248,7 @@ class HomeActivity : Activity() {
         renameDialog?.dismiss()
         move.end()
         favoriteMove.end()
+        content.endReordering()
         body.closeGrid()
         arranged?.let(::showWhyEmpty)
     }
@@ -275,7 +276,7 @@ class HomeActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        favoriteMove.dispatchKeyEvent(event) || move.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+        favoriteMove.dispatchKeyEvent(event) || move.dispatchKeyEvent(event) || content.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
 
     /**
      * Reads the apps again: apps may have been installed or removed, hidden or shown in the
@@ -555,6 +556,7 @@ class HomeActivity : Activity() {
         when {
             favoriteMove.active -> favoriteMove.back()
             move.active -> move.back()
+            content.reordering -> content.endReordering()
             body.gridOpen -> body.closeGrid()
         }
         arranged?.let(::showWhyEmpty)

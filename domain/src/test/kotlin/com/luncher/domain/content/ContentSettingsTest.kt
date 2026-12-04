@@ -43,6 +43,16 @@ class ContentSettingsTest {
     }
 
     @Test
+    fun `only channel rows carry their publishers channel identity even for programs in both streams`() {
+        val shared = program(1)
+        val catalog = ContentCatalog(listOf(shared), listOf(
+            ContentChannel(7, "tv.movies", "Picks", listOf(shared)),
+            ContentChannel(7, "tv.series", "Picks", listOf(program(2, "tv.series"))),
+        ))
+        assertEquals(listOf(null, ChannelId("tv.movies", 7), ChannelId("tv.series", 7)), rows(catalog).map { it.channel })
+    }
+
+    @Test
     fun `Watch Next is ordered by last engagement with deterministic ties and duplicates removed`() {
         val first = program(1).copy(lastEngagementTime = 20)
         val second = program(2).copy(lastEngagementTime = 10)

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.View
@@ -42,6 +43,7 @@ import com.luncher.domain.apps.FakeAppCustomizations
 import com.luncher.domain.apps.FakeAppImages
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.content.ChannelId
 import com.luncher.domain.content.ContentAccess
 import com.luncher.domain.content.ContentCatalog
 import com.luncher.domain.content.ContentChannel
@@ -141,6 +143,15 @@ class HomeContentTest {
         ))),
     )
 
+    private fun channelControlsCatalog() = ContentCatalog(
+        watchNext = listOf(program(1), program(2)),
+        channels = (1L..3L).map { id ->
+            ContentChannel(id, source, "Channel $id", (1L..2L).map { card ->
+                program(id * 100 + card).copy(watchNextType = null)
+            })
+        },
+    )
+
     private fun launchWithContent(featured: Boolean = false, catalog: ContentCatalog? = null): ActivityScenario<HomeActivity> {
         launcher = FakeContentLauncher()
         installed = FakeInstalledApps(List(APP_COUNT) { app("app%02d".format(it + 1)) })
@@ -194,6 +205,19 @@ class HomeContentTest {
         onView(isRoot()).perform(pressKey(keyCode))
     }
 
+    /** One held Left, not two presses: its repeat must not count as the hide command. */
+    private fun pressLeftWithRepeat() {
+        waitForFocus(HomeActivity::class.java)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val down = SystemClock.uptimeMillis()
+        try {
+            instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+            instrumentation.sendKeySync(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 1))
+        } finally {
+            instrumentation.sendKeySync(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+        }
+    }
+
     private fun pressInMenu(keyCode: Int) {
         onView(isRoot()).inRoot(isDialog()).perform(pressKey(keyCode))
     }
@@ -215,6 +239,14 @@ class HomeContentTest {
 
     private fun waitForCard(rowId: String, id: Long) =
         waitUntil(card(rowId, id), allOf(hasFocus(), isCompletelyDisplayed()))
+
+    private fun waitForContentRows(vararg ids: String) = waitUntil(
+        withId(HomeR.id.home_content_rows), object : TypeSafeMatcher<View>() {
+            override fun describeTo(description: Description) { description.appendText("content rows in order ${ids.toList()}") }
+            override fun matchesSafely(view: View): Boolean = view is ViewGroup &&
+                view.childCount == ids.size && ids.indices.all { view.getChildAt(it).tag == ids[it] }
+        },
+    )
 
     private fun favorite(label: String): Matcher<View> = allOf(
         withContentDescription(label), isDescendantOfA(withId(HomeR.id.home_favorites)),
@@ -302,6 +334,185 @@ class HomeContentTest {
             waitForCard(channelRow, 102)
             scenario.onActivity { assertEquals(listOf(program(2), program(102)), launcher.opened) }
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
+        }
+    }
+
+    @Test
+    fun leftAtTheFirstChannelCard_reordersOnlyVisibleChannelsWithinBounds_andRightExitsOnThatCard() {
+        val catalog = channelControlsCatalog()
+        val first = ChannelId(source, 1)
+        val second = ChannelId(source, 2)
+        val third = ChannelId(source, 3)
+        val empty = ChannelId(source, 4)
+        val hidden = ChannelId(source, 5)
+        val initial = ContentPreferences(
+            watchNextEnabled = true, channelsEnabled = true,
+            channelOrder = listOf(first, empty, hidden, second, third),
+            channelOverrides = mapOf(hidden to false),
+        )
+        launchWithContent(catalog = catalog.copy(channels = catalog.channels + listOf(
+            ContentChannel(empty.id, source, "Empty", emptyList()),
+            ContentChannel(hidden.id, source, "Hidden", listOf(program(501).copy(watchNextType = null))),
+        ))).use { scenario ->
+            scenario.onActivity { settings.save(initial) }
+            downIntoContent(scenario)
+            // Watch Next never enters the channel controls, even after a second Left.
+            repeat(2) { press(KeyEvent.KEYCODE_DPAD_LEFT) }
+            waitForCard("watch_next", 1)
+            scenario.onActivity { assertEquals(initial, settings.read()) }
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(1), 101)
+
+            saveScreen("home_channel_first")
+            pressLeftWithRepeat()
+            waitForCard(channelRow(1), 101)
+            saveScreen("home_channel_reordering")
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForCard(channelRow(1), 101)
+            waitForContentRows("watch_next", channelRow(1), channelRow(2), channelRow(3))
+            scenario.onActivity { assertEquals(initial, settings.read()) }
+
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(1), 101)
+            waitForContentRows("watch_next", channelRow(2), channelRow(1), channelRow(3))
+            val middle = initial.copy(channelOrder = listOf(second, empty, hidden, first, third))
+            scenario.onActivity { assertEquals(middle, settings.read()) }
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(1), 101)
+            waitForContentRows("watch_next", channelRow(2), channelRow(3), channelRow(1))
+            val last = initial.copy(channelOrder = listOf(second, empty, hidden, third, first))
+            scenario.onActivity { assertEquals(last, settings.read()) }
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(1), 101)
+            waitForContentRows("watch_next", channelRow(2), channelRow(3), channelRow(1))
+            scenario.onActivity { assertEquals(last, settings.read()) }
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForCard(channelRow(1), 101)
+            waitForContentRows("watch_next", channelRow(2), channelRow(1), channelRow(3))
+            scenario.onActivity { assertEquals(middle, settings.read()) }
+
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard(channelRow(1), 101)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard(channelRow(1), 102)
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForCard(channelRow(1), 101)
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForCard(channelRow(2), 201)
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForCard("watch_next", 1)
+            waitForContentRows("watch_next", channelRow(2), channelRow(1), channelRow(3))
+            scenario.onActivity {
+                assertEquals(middle, settings.read())
+                assertTrue(launcher.opened.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun leftAgainWhileReordering_hidesOnlyThatChannel_andRestoringItsSettingKeepsTheSavedOrder() {
+        val first = ChannelId(source, 1)
+        val second = ChannelId(source, 2)
+        val third = ChannelId(source, 3)
+        val initial = ContentPreferences(
+            watchNextEnabled = true, channelsEnabled = true,
+            disabledChannelSources = setOf(source),
+            channelOverrides = mapOf(first to true, second to true, third to true),
+            channelOrder = listOf(third, first, second),
+        )
+        launchWithContent(catalog = channelControlsCatalog()).use { scenario ->
+            scenario.onActivity { settings.save(initial) }
+            downIntoContent(scenario)
+            waitForContentRows("watch_next", channelRow(3), channelRow(1), channelRow(2))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(3), 301)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(1), 101)
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForCard(channelRow(1), 101)
+            scenario.onActivity { assertEquals(initial, settings.read()) }
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+
+            // The following channel takes the hidden middle row's index, on its first card.
+            waitForCard(channelRow(2), 201)
+            waitForContentRows("watch_next", channelRow(3), channelRow(2))
+            val hiddenFirst = initial.copy(channelOverrides = initial.channelOverrides + (first to false))
+            scenario.onActivity {
+                assertEquals(hiddenFirst, settings.read())
+                assertTrue(launcher.opened.isEmpty())
+            }
+            onView(row(channelRow(1))).check(doesNotExist())
+            // Re-enable through the same preference the channel settings screen writes.
+            scenario.onActivity {
+                val current = settings.read()
+                settings.save(current.copy(channelOverrides = current.channelOverrides + (first to true)))
+            }
+            waitForContentRows("watch_next", channelRow(3), channelRow(1), channelRow(2))
+            scenario.onActivity { assertEquals(initial, settings.read()) }
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForCard(channelRow(1), 101)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(2), 201)
+            repeat(2) { press(KeyEvent.KEYCODE_DPAD_LEFT) }
+
+            // Hiding the last row falls back to the previous channel, not Watch Next.
+            waitForCard(channelRow(1), 101)
+            waitForContentRows("watch_next", channelRow(3), channelRow(1))
+            val hiddenSecond = initial.copy(channelOverrides = initial.channelOverrides + (second to false))
+            scenario.onActivity {
+                assertEquals(hiddenSecond, settings.read())
+                settings.save(settings.read().copy(watchNextEnabled = false))
+            }
+            waitForContentRows(channelRow(3), channelRow(1))
+            waitForCard(channelRow(1), 101)
+            repeat(2) { press(KeyEvent.KEYCODE_DPAD_LEFT) }
+            waitForCard(channelRow(3), 301)
+            waitForContentRows(channelRow(3))
+            repeat(2) { press(KeyEvent.KEYCODE_DPAD_LEFT) }
+
+            waitUntil(withId(HomeR.id.home_favorites), hasDescendant(allOf(hasFocus(), isCompletelyDisplayed())))
+            waitForContentRows()
+            scenario.onActivity {
+                assertEquals(initial.copy(
+                    watchNextEnabled = false,
+                    channelOverrides = mapOf(first to false, second to false, third to false),
+                ), settings.read())
+                assertTrue(launcher.opened.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun backOkAndStopWhileReordering_exitOnTheFirstCard_withoutOpeningContent() {
+        launchWithContent(catalog = channelControlsCatalog()).use { scenario ->
+            downIntoContent(scenario)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(1), 101)
+            for (exit in listOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_CENTER)) {
+                press(KeyEvent.KEYCODE_DPAD_LEFT)
+                waitForCard(channelRow(1), 101)
+                press(exit)
+                waitForCard(channelRow(1), 101)
+                scenario.onActivity { assertTrue(launcher.opened.isEmpty()) }
+                assertEquals(Lifecycle.State.RESUMED, scenario.state)
+                press(KeyEvent.KEYCODE_DPAD_DOWN)
+                waitForCard(channelRow(2), 201)
+                press(KeyEvent.KEYCODE_DPAD_UP)
+                waitForCard(channelRow(1), 101)
+            }
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForCard(channelRow(1), 101)
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            waitForCard(channelRow(1), 101)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow(2), 201)
+            waitForContentRows("watch_next", channelRow(1), channelRow(2), channelRow(3))
+            scenario.onActivity {
+                assertEquals(ContentPreferences(watchNextEnabled = true, channelsEnabled = true), settings.read())
+                assertEquals(0, settings.saves)
+                assertTrue(launcher.opened.isEmpty())
+            }
         }
     }
 
@@ -429,6 +640,18 @@ class HomeContentTest {
         }
     }
 
+    private fun saveScreen(imageName: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        // Focus may be unchanged by the key: let its invalidated control reach the display too.
+        automation.waitForIdle(100, TIMEOUT_MS)
+        val screen = checkNotNull(automation.takeScreenshot())
+        try {
+            PlatformTestStorageRegistry.getInstance().openOutputFile("$imageName.png").use {
+                assertTrue(screen.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { screen.recycle() }
+    }
+
     private fun assertTitleScrolls(scenario: ActivityScenario<HomeActivity>, rowId: String, id: Long, imageName: String) {
         var first: Bitmap? = null
         scenario.onActivity { activity ->
@@ -457,12 +680,7 @@ class HomeContentTest {
                 }
             })
             // Keep a real rendered frame for visual inspection, in the usual test-output folder.
-            val screen = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-            try {
-                PlatformTestStorageRegistry.getInstance().openOutputFile("$imageName.png").use {
-                    assertTrue(screen.compress(Bitmap.CompressFormat.PNG, 100, it))
-                }
-            } finally { screen.recycle() }
+            saveScreen(imageName)
         } finally {
             before.recycle()
             after.recycle()
@@ -732,7 +950,9 @@ class HomeContentTest {
         }
     }
 
-    private val channelRow: String get() = "channel:$source:1"
+    private fun channelRow(id: Long): String = "channel:$source:$id"
+
+    private val channelRow: String get() = channelRow(1)
 
     private companion object {
         const val APP_COUNT = 12

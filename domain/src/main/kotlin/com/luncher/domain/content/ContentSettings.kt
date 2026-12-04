@@ -20,7 +20,7 @@ interface ContentSettings {
     fun removeListener(listener: () -> Unit)
 }
 
-data class ContentRow(val id: String, val title: String, val programs: List<ContentProgram>)
+data class ContentRow(val id: String, val title: String, val programs: List<ContentProgram>, val channel: ChannelId? = null)
 
 /** Keeps source controls local: nothing changes another launcher's channels or Watch Next. */
 fun contentRows(
@@ -53,7 +53,7 @@ fun contentRows(
             if (programs.isNotEmpty()) {
                 val source = sourceNames[channel.packageName] ?: channel.packageName
                 val title = if (channel.title.isBlank()) source else "$source · ${channel.title}"
-                rows += ContentRow("channel:${channel.packageName}:${channel.id}", title, programs)
+                rows += ContentRow("channel:${channel.packageName}:${channel.id}", title, programs, channel.identity)
             }
             if (rows.size >= MAX_CONTENT_ROWS) break
         }

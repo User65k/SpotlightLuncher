@@ -52,6 +52,16 @@ class ContentSourcesTest {
     }
 
     @Test
+    fun `moving among home rows skips unshown channels without dropping their saved positions`() {
+        val preferences = ContentPreferences(channelOrder = listOf(one.identity, two.identity, three.identity),
+            channelOverrides = mapOf(two.identity to false))
+        val moved = preferences.movedChannel(listOf(one, three), one.identity, 1)
+        assertEquals(listOf(three.identity, two.identity, one.identity), moved.channelOrder)
+        assertEquals(preferences.channelOverrides, moved.channelOverrides)
+        assertEquals(preferences, moved.movedChannel(listOf(three, one), one.identity, -1))
+    }
+
+    @Test
     fun `moves stop at either edge and ignore unknown rows or directions`() {
         val preferences = ContentPreferences()
         assertSame(preferences, preferences.movedChannel(channels, one.identity, -1))

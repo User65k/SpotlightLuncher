@@ -27,7 +27,7 @@ feature/home/
     │   │   ├── HomeBody.kt      favorites and Featured above content; slides to the separate app grid
     │   │   ├── HomeFeatured.kt  cancellable poster/logo jobs, slideshow navigation, content action and rotation
     │   │   ├── FeaturedContentView.kt  captions and focus outline; FeaturedArtworkView draws slides behind the whole screen
-    │   │   ├── HomeContent.kt   follows content opt-ins and provider changes; cancellable reads and visible artwork
+    │   │   ├── HomeContent.kt   content opt-ins, provider changes and channel row editing; cancellable reads and visible artwork
     │   │   ├── ContentRowView.kt  horizontal published-content cards, their focus and bounded artwork
     │   │   ├── AppTilesView.kt   places the tiles where the domain's TileLayout says; scrolls
     │   │   ├── AppTileView.kt    one app: its image, or its picture as prepared, read, with its look, drawn by :ui's TilePainter;
@@ -513,12 +513,23 @@ intent URI, not a provider row ID. A republished row therefore stays hidden whil
 matches. Matching channel copies disappear together, but their Watch Next counterpart remains
 separate ([domain matching rules](../../domain/README.md#published-tv-content)).
 
-Each `ContentRowView` scrolls horizontally, keeping Left and Right inside that row, including at
-its ends. Up and Down move between rows. The body scrolls to show the row, leaving room for the
-focused card's zoom and the TV's overscan margin; row targets use the column's and row's positions
+Each `ContentRowView` scrolls horizontally without wrapping at its ends. Up and Down move between
+rows. A channel's first focused card shows `icon_chevron_back` at the physical screen's left edge,
+independent of the strip's horizontal scroll. Left enters row reordering: `icon_trash` and
+`expand_all` replace the chevron, Up/Down swap the channel with the adjacent shown channel,
+Left hides it, and Right, OK or Back ends editing. The first card keeps focus as its row moves;
+Watch Next is never editable. `HomeContent` forwards moves to the domain's `movedChannel` and
+hides through the existing individual channel choice, so settings and home share one saved
+order and visibility without changing the publisher's lists. A held Left cannot hide on entry,
+and the release after an exit cannot launch a card. Home, stopping, opening the app grid or
+losing the edited channel ends editing. Hiding or removing the focused row selects the next row
+at its index, or the preceding last row, then the departed favorite if no content remains.
+The body scrolls to show the row, leaving room for the focused card's zoom and the TV's overscan
+margin; row targets use the column's and row's positions
 in body content coordinates, independent of how far the body has already scrolled. The top bar
-never scrolls. A provider refresh
-keeps focus on the same row and program where they remain, otherwise a nearby card or the grid.
+never scrolls. Outside editing, a provider refresh keeps focus on the same row and program where
+they remain, otherwise a nearby card or the grid. During editing, focus stays on the channel's
+first card even if the publisher moves another program ahead of it.
 An app-list change does not take focus away from content. Body scrolling also updates the grid's
 window origin, which its Frosted tiles and tile-menu/picker placement use.
 
@@ -540,13 +551,17 @@ and clears the shared placeholders. Only metadata and focus survive a return.
 progress, grid-sized poster proportions, focused-only title marquees, accessible source labels
 and short/held OK behavior.
 `ContentRowViewTest` checks mixed-shape alignment and focus targets, the fixed description slot,
-clearing it on focus loss or row replacement, and focused-only accessible descriptions.
+clearing it on focus loss or row replacement, focused-only accessible descriptions, and actual
+edge-indicator pixels in and out of row reordering, after scrolling and in RTL.
 `HomeContentTest` checks synchronous and posted initial refresh notifications, cache-port
 separation, jobs, lifecycle cancellation (queued, running and
 already-posted results), filters, focus handoffs and restoration, already-scrolled row coordinates,
-move mode, launching, artwork fallback and visible images reused while scrolling. `HomeContentLayoutTest`
+app and channel move modes, safe key releases, channel hiding and loss during editing, launching,
+artwork fallback and visible images reused while scrolling. `HomeContentLayoutTest`
 checks the grid stays unchanged and focused cards stay visible on every supported TV and in each
-language, on API 33 and 36. Existing screenshots use the default, disabled opt-ins.
+language, on API 33 and 36. `ContentRowScreenshotTest` captures the first-card chevron, row
+reordering controls and a later-card focus against synthetic artwork. The general home-screen
+screenshots use the default, disabled opt-ins.
 
 For real-key integration tests in `:app`, the stable IDs are `home_body`, `home_apps`,
 `home_content_rows`, `home_content_heading`, `home_content_card`, `home_content_artwork`,

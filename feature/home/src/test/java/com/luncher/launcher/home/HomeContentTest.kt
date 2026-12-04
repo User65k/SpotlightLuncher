@@ -17,6 +17,7 @@ import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.apps.HomeApp
+import com.luncher.domain.content.ChannelId
 import com.luncher.domain.content.ContentAccess
 import com.luncher.domain.content.ContentArtwork
 import com.luncher.domain.content.ContentCatalog
@@ -200,6 +201,122 @@ class HomeContentTest {
     }
 
     private fun removeAction(menu: MenuDialog): View = menu.findViewById<ViewGroup>(UiR.id.dialog_entries).getChildAt(0)
+
+    private fun press(keyCode: Int) {
+        home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        idle()
+    }
+
+    @Test
+    fun `channel moves persist skip unshown rows and keep the held first card across refreshes`() {
+        useManyRows()
+        enable()
+        val absent = ChannelId(source, 99)
+        val channels = (1L..3L).map { ChannelId(source, it) }
+        settings.save(settings.read().copy(channelOrder = listOf(channels[0], absent, channels[1], channels[2])))
+        val controller = start()
+        settle()
+        home.rows()[1].cards.first().requestFocusFromTouch()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertTrue(home.rows()[1].reordering)
+        val saves = settings.saves
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(saves, settings.saves)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(listOf(channels[1], absent, channels[0], channels[2]), settings.read().channelOrder)
+        assertEquals(listOf(null, channels[1], channels[0], channels[2]), home.rows().map { it.row.channel })
+        assertTrue(home.rows()[2].reordering)
+        assertTrue(home.rows()[2].cards.first().isFocused)
+        catalog = catalog.copy(channels = catalog.channels.map {
+            it.copy(title = "Updated ${it.title}", programs = if (it.id == 1L)
+                listOf(program(99).copy(weight = 100)) + it.programs else it.programs)
+        })
+        notifyContent()
+        settle()
+        assertTrue(home.rows()[2].reordering)
+        assertEquals(99L, home.rows()[2].cards.first().program.id)
+        assertTrue(home.rows()[2].cards.first().isFocused)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue(home.rows().none { it.reordering })
+        assertTrue(home.rows()[2].cards.first().isFocused)
+        assertNull(opened)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `entering with a held Left does not hide until the next press and hiding focuses the next row`() {
+        useManyRows()
+        enable()
+        val controller = start()
+        settle()
+        home.rows()[1].cards.first().requestFocusFromTouch()
+        val saves = settings.saves
+        home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+        home.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 1))
+        assertTrue(home.rows()[1].reordering)
+        assertEquals(saves, settings.saves)
+        home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT))
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(mapOf(ChannelId(source, 1) to false), settings.read().channelOverrides)
+        assertEquals(listOf("watch_next", "channel:$source:2", "channel:$source:3"), home.rows().map { it.row.id })
+        assertTrue(home.rows()[1].cards.first().isFocused)
+        assertTrue(home.rows().none { it.reordering })
+        assertNull(opened)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `OK Back Home and stopping end channel editing without launching or hiding content`() {
+        useManyRows()
+        enable()
+        val controller = start()
+        settle()
+        home.rows()[1].cards.first().requestFocusFromTouch()
+        for (exit in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ENTER)) {
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            assertTrue(home.rows()[1].reordering)
+            press(exit)
+            assertTrue(home.rows().none { it.reordering })
+            assertTrue(home.rows()[1].cards.first().isFocused)
+            assertNull(opened)
+        }
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        controller.newIntent(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME))
+        assertTrue(home.rows().none { it.reordering })
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertTrue(home.rows()[1].reordering)
+        controller.pause().stop()
+        assertTrue(home.rows().none { it.reordering })
+        controller.start().resume()
+        settle()
+        assertTrue(home.rows().none { it.reordering })
+        assertTrue(settings.read().channelOrder.isEmpty())
+        assertTrue(settings.read().channelOverrides.isEmpty())
+        assertNull(opened)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a channel that disappears while edited cannot leave keys in reorder mode`() {
+        useManyRows()
+        enable()
+        val controller = start()
+        settle()
+        home.rows()[2].cards.first().requestFocusFromTouch()
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertTrue(home.rows()[2].reordering)
+        catalog = catalog.copy(channels = catalog.channels.filter { it.id != 2L })
+        notifyContent()
+        settle()
+        assertEquals(listOf("watch_next", "channel:$source:1", "channel:$source:3"), home.rows().map { it.row.id })
+        assertTrue(home.rows()[2].cards.first().isFocused)
+        assertTrue(home.rows().none { it.reordering })
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(home.rows()[2].cards.first().program, opened)
+        assertTrue(settings.read().channelOverrides.isEmpty())
+        controller.pause().stop().destroy()
+    }
 
     @Test
     fun `holding OK on content opens one removal menu and its release never launches the program`() {

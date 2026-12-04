@@ -90,6 +90,10 @@ that publish Watch Next content, or **Channels** to turn individual published ch
 Channels need not be enabled on the stock home screen to appear here, and empty published
 channels can be toggled before their apps add content. Published channels are on in Luncher
 unless you turn them off; the **App channels** master switch controls whether they show.
+On the home screen, a left chevron appears beside a channel's first card. Press **Left** to
+reorder that row: **Up/Down** moves it among the shown channels, **Left** hides it, and **Right**,
+**OK** or **Back** ends moving. Delete and move icons replace the chevron while moving. Re-enable
+a hidden row in **Settings → TV content → Channels**. Watch Next stays above the app channels.
 In Channels, press **Right** on a channel, then **Up/Down** to reorder it; **Left**, **OK** or
 **Back** ends moving. These choices affect only Luncher. Watch Next also has Continue watching,
 Next episode, New, and Watchlist filters, and shows playback progress when the app provides a

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.LinearLayout
@@ -11,6 +12,7 @@ import com.luncher.domain.appearance.TileGeometry
 import com.luncher.domain.apps.ArrangedApps
 import com.luncher.domain.apps.HomeApp
 import com.luncher.domain.apps.ownBanner
+import com.luncher.domain.content.ChannelId
 import com.luncher.domain.content.ContentAccess
 import com.luncher.domain.content.ContentCatalog
 import com.luncher.domain.content.ContentPreferences
@@ -18,6 +20,9 @@ import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentRow
 import com.luncher.domain.content.contentRows
 import com.luncher.domain.content.featuredPrograms
+import com.luncher.domain.content.identity
+import com.luncher.domain.content.movedChannel
+import com.luncher.domain.content.toggledChannel
 import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.LatestRequest
 
@@ -45,6 +50,9 @@ internal class HomeContent(
     private var views = emptyList<ContentRowView>()
     private var accent = 0
     private var geometry = TileGeometry()
+    private var movingChannel: ChannelId? = null
+    val reordering: Boolean get() = movingChannel != null
+    private var keyUntilUp = KeyEvent.KEYCODE_UNKNOWN
 
     /** Source images are shared by package and card dimensions, and only while on screen. */
     private class Placeholder(val app: HomeApp, val width: Int, val height: Int, val image: Bitmap) {
@@ -60,6 +68,7 @@ internal class HomeContent(
 
     init {
         body.pageChanged = {
+            endReordering()
             featured.layout()
             clearArtwork()
             scheduleArtwork()
@@ -90,6 +99,8 @@ internal class HomeContent(
     fun stop() {
         if (!started) return
         started = false
+        endReordering()
+        keyUntilUp = KeyEvent.KEYCODE_UNKNOWN
         featured.stop()
         graph.contentSettings.removeListener(settingsChanged)
         unwatch()
@@ -120,6 +131,52 @@ internal class HomeContent(
         accent = color
         body.findViewById<FeaturedContentView>(R.id.home_featured).accent = color
         for (row in views) for (card in row.cards) card.accent(color)
+    }
+
+    /** Own the whole press, including the release after a mode change or a removed row. */
+    fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == keyUntilUp) {
+            if (event.action == KeyEvent.ACTION_UP) keyUntilUp = KeyEvent.KEYCODE_UNKNOWN
+            return true
+        }
+        val moving = movingChannel
+        if (moving == null) {
+            if (event.keyCode != KeyEvent.KEYCODE_DPAD_LEFT || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
+            val row = views.firstOrNull { it.row.channel != null && it.cards.firstOrNull()?.isFocused == true } ?: return false
+            movingChannel = row.row.channel
+            row.reordering = true
+            // A held Left enters once; only a fresh press may hide the channel.
+            keyUntilUp = event.keyCode
+            return true
+        }
+        if (views.none { it.row.channel == moving && it.hasFocus() } || body.gridOpen) {
+            endReordering()
+            return false
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                val channels = rendered.mapNotNull { row -> catalog.channels.firstOrNull { it.identity == row.channel } }
+                val current = graph.contentSettings.read()
+                val next = current.movedChannel(channels, moving, if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1)
+                if (next != current) graph.contentSettings.save(next)
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (event.repeatCount == 0) {
+                keyUntilUp = event.keyCode
+                endReordering()
+                graph.contentSettings.save(graph.contentSettings.read().toggledChannel(moving))
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK -> {
+                keyUntilUp = event.keyCode
+                endReordering()
+            }
+        }
+        return true
+    }
+
+    fun endReordering() {
+        movingChannel = null
+        for (row in views) row.reordering = false
     }
 
     private fun refresh() {
@@ -175,6 +232,8 @@ internal class HomeContent(
         val focused = rows.findFocus() as? ContentCardView
         val oldRow = if (focused == null) null else views.firstOrNull { focused in it.cards }
         val focusedRow = oldRow?.row?.id
+        val rowIndex = views.indexOf(oldRow)
+        if (movingChannel != null && next.none { it.channel == movingChannel }) endReordering()
         val focusedIndex = if (focused == null) 0 else oldRow?.cards?.indexOf(focused) ?: 0
         handler.removeCallbacks(updateVisible)
         clearArtwork()
@@ -191,6 +250,7 @@ internal class HomeContent(
                 }
             }.also { view ->
                 view.tileGeometry = geometry
+                view.reordering = movingChannel != null && row.channel == movingChannel
                 for (card in view.cards) {
                     card.accent(accent)
                     card.setOnLongClickListener { openMenu(card.program); true }
@@ -201,7 +261,10 @@ internal class HomeContent(
         if (focused != null) {
             val row = views.firstOrNull { it.row.id == focusedRow }
             val same = row?.cards?.firstOrNull { it.program.packageName == focused.program.packageName && it.program.id == focused.program.id }
-            (same ?: row?.cardAt(focusedIndex) ?: body.returnToGrid() ?: settingsEntry).requestFocus()
+            val neighbor = views.getOrNull(rowIndex.coerceAtMost(views.lastIndex))?.cardAt(0)
+            // Editing belongs to the row's first card, even if a publisher moves another card ahead.
+            val held = if (row?.reordering == true) row.cardAt(0) else null
+            (held ?: same ?: row?.cardAt(focusedIndex) ?: neighbor ?: body.returnToGrid() ?: settingsEntry).requestFocus()
         }
         body.requestLayout()
         scheduleArtwork()

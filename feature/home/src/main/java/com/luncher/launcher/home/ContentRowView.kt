@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
@@ -46,6 +48,13 @@ internal class ContentRowView(
     adjacent: (Int, Int) -> View?,
 ) : LinearLayout(context) {
     private val strip = ContentStrip(context, adjacent)
+    private val rowIndicator = if (row.channel != null) ChannelRowIndicator(context) else null
+    var reordering = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
     var tileGeometry: TileGeometry
         get() = strip.geometry
         set(value) { strip.geometry = value }
@@ -60,6 +69,7 @@ internal class ContentRowView(
     } else null
     private val cardFocusChanged: (ContentCardView, Boolean) -> Unit = { card, gainFocus ->
         showDescription(if (gainFocus) card.focusedDescription else null)
+        if (rowIndicator != null) invalidate()
     }
     val cards: List<ContentCardView> = row.programs.map { program ->
         ContentCardView(context, program, sources[program.packageName] ?: program.packageName, graph, handler,
@@ -94,6 +104,13 @@ internal class ContentRowView(
         }
     }
 
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val first = cards.firstOrNull() ?: return
+        if (!first.isFocused) return
+        rowIndicator?.draw(canvas, strip.top + first.top + first.paddingTop + first.artworkHeight / 2, reordering)
+    }
 
     private fun showDescription(value: String?) {
         description?.let {
@@ -188,6 +205,40 @@ private class ContentStrip(context: Context, private val adjacent: (Int, Int) ->
     }
 
     override fun generateDefaultLayoutParams(): LayoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+}
+
+/** Stays at the screen edge, outside the horizontally scrolling strip and the card's zoom. */
+private class ChannelRowIndicator(context: Context) {
+    private val density = context.resources.displayMetrics.density
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD9181A20.toInt() }
+    private val chevron = checkNotNull(context.getDrawable(UiR.drawable.icon_chevron_back))
+    private val delete = checkNotNull(context.getDrawable(UiR.drawable.icon_trash))
+    private val move = checkNotNull(context.getDrawable(UiR.drawable.expand_all))
+
+    init {
+        val size = (18 * density).roundToInt()
+        chevron.setBounds(0, 0, size, size)
+        delete.setBounds(0, 0, size, size)
+        move.setBounds(0, 0, size, size)
+    }
+
+    fun draw(canvas: Canvas, centerY: Int, reordering: Boolean) {
+        val saved = canvas.save()
+        canvas.translate(0f, centerY - 18 * density)
+        // The narrow pill leaves the first card's focus frame clear in the 48 dp side margin.
+        val width = (if (reordering) 32 else 24) * density
+        canvas.drawRoundRect(-8 * density, 0f, width, 36 * density, 8 * density, 8 * density, fill)
+        if (reordering) {
+            canvas.translate(-density, 9 * density)
+            delete.draw(canvas)
+            canvas.translate(15 * density, 0f)
+            move.draw(canvas)
+        } else {
+            canvas.translate(3 * density, 9 * density)
+            chevron.draw(canvas)
+        }
+        canvas.restoreToCount(saved)
+    }
 }
 
 /** Keeps bitmaps only while visible. One cancellable job loads one image, never a row of them. */
