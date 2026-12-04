@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.FakeAppImages
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
@@ -31,6 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 import java.util.Locale
+import kotlin.math.roundToInt
 import com.luncher.launcher.ui.R as UiR
 
 /** Exercises view plumbing without the activity's arrangement listeners or menu integration. */
@@ -111,6 +113,24 @@ class HomeFavoritesBodyTest {
         addFavorites()
         assertEquals(View.GONE, entry.visibility)
         assertSame(favorites.getChildAt(0), body.belowTopBar(grid.getChildAt(0)))
+    }
+
+    @Test
+    fun `the empty Apps entry keeps its text with a sixteen dp grid icon above it`() {
+        val apps = entry as TextView
+        assertEquals(controller.get().getString(R.string.home_favorites_apps), apps.text.toString())
+        val icon = checkNotNull(apps.compoundDrawables[1]) { "Apps entry has no top icon" }
+        val density = apps.resources.displayMetrics.density
+        val size = (16 * density).roundToInt()
+        assertEquals(size, icon.intrinsicWidth)
+        assertEquals(size, icon.intrinsicHeight)
+        assertEquals(size, icon.bounds.width())
+        assertEquals(size, icon.bounds.height())
+        assertEquals((8 * density).roundToInt(), apps.compoundDrawablePadding)
+        val contentHeight = icon.bounds.height() + apps.compoundDrawablePadding + apps.layout.height
+        assertEquals("icon and text centered together", apps.paddingTop.toFloat(),
+            (apps.height - apps.paddingTop - contentHeight).toFloat(), 1f)
+        for (side in listOf(0, 2, 3)) assertNull(apps.compoundDrawables[side])
     }
 
     @Test

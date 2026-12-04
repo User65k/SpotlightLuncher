@@ -88,6 +88,13 @@ empty except in `FavoriteMoveMode`. Both lines retain the grid's tile size and a
 scroll horizontally rather than wrapping. A lone populated second line is compacted visually;
 editing restores both logical lines so an app can move back to the first.
 
+Each populated line has a non-focusable All Apps indicator against the screen's left edge:
+`FavoriteAppsIndicator` draws a 22 dp dark translucent pill with rounded right corners, a thin
+light contour and the `home_apps` grid icon. Both pills sit at x = 0 while either line's first
+card is focused; otherwise they slide to −12 dp without fading. They stay at the edge as the
+favorites scroll horizontally, follow their lines vertically, and are hidden while moving an
+app. The empty page's Apps entry uses the same icon above its label.
+
 `HomeBody` keeps `home_apps`, the full app grid, on a separate sliding page. An inactive page is
 invisible and excluded from focus and accessibility search. Left or Right at a favorite line's
 respective edge opens the grid; Back returns to the departed favorite or its nearest remaining

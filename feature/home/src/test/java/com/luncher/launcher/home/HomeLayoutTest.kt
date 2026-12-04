@@ -222,6 +222,14 @@ class HomeLayoutTest(private val screen: TvScreen) {
         assertInside(screen, activity.safeArea(), "Apps entry", bounds(apps))
         assertApart(screen, "Apps entry and top bar", bar, bounds(apps))
         assertWhole(screen, apps)
+        val icon = checkNotNull(apps.compoundDrawables[1]) { "Apps entry has no top icon on $screen" }
+        assertTrue("Apps icon fits across the entry on $screen",
+            icon.bounds.width() <= apps.width - apps.paddingLeft - apps.paddingRight)
+        val contentHeight = icon.bounds.height() + apps.compoundDrawablePadding + apps.layout.height
+        assertTrue("Apps icon, gap and text fit vertically on $screen",
+            contentHeight <= apps.height - apps.paddingTop - apps.paddingBottom)
+        assertEquals("Apps icon and text form a centered block on $screen", apps.paddingTop.toFloat(),
+            (apps.height - apps.paddingTop - contentHeight).toFloat(), 1f)
     }
 
     // What a tile's picture is prepared at, by the home screen and by the tile banner picker,

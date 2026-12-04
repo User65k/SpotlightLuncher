@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Scroller
 import com.luncher.domain.appearance.TileGeometry
 import com.luncher.domain.appearance.TileStyle
@@ -53,6 +54,11 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
 
     private var firstFavorites = -1
     private var secondFavorites = 0
+    private var appsIndicator: FavoriteAppsIndicator? = null
+    // A sibling taking focus can bypass this group's clearChildFocus.
+    private val indicatorFocusChanged = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ ->
+        indicatorFocus(animate = true)
+    }
 
     /** First then second line, flattened in child order; null keeps the ordinary app grid. */
     var favoriteRows: Pair<Int, Int>?
@@ -64,6 +70,10 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
             if (first == firstFavorites && second == secondFavorites) return
             firstFavorites = first
             secondFavorites = second
+            if (value != null && appsIndicator == null) {
+                appsIndicator = FavoriteAppsIndicator(context)
+                if (isAttachedToWindow) viewTreeObserver.addOnGlobalFocusChangeListener(indicatorFocusChanged)
+            }
             tileFocus.forget()
             requestLayout()
             invalidate()
@@ -273,6 +283,9 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
             val top = paddingTop + tileLayout.top(i)
             getChildAt(i).layout(left, top, left + tileLayout.tileWidth, top + tileLayout.tileHeight)
         }
+        appsIndicator?.size(tileLayout.tileHeight)
+        // Position the first frame; later layouts must not snap an ongoing focus slide.
+        indicatorFocus(animate = isLaidOut)
         // Tiles may have moved or gone: show the focused one at once, without animating.
         scroller.forceFinished(true)
         val focused = focusedChild
@@ -344,6 +357,28 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
             }
         }
         super.dispatchDraw(canvas)
+        if (!editingFavorites && favorites != null) {
+            // Cancel only horizontal scroll: each pill stays on the screen edge at its row's height.
+            if (favorites.firstCount > 0) appsIndicator?.draw(canvas, scrollX, paddingTop + favorites.top(0))
+            if (favorites.secondCount > 0) appsIndicator?.draw(canvas, scrollX, paddingTop + favorites.top(favorites.firstCount))
+        }
+    }
+
+    private fun indicatorFocus(animate: Boolean) {
+        val indicator = appsIndicator ?: return
+        val index = indexOfChild(focusedChild)
+        indicator.focus(!editingFavorites && index >= 0 && (index == 0 || index == firstFavorites), animate)
+        postInvalidateOnAnimation()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (appsIndicator != null) viewTreeObserver.addOnGlobalFocusChangeListener(indicatorFocusChanged)
+    }
+
+    override fun onDetachedFromWindow() {
+        if (appsIndicator != null) viewTreeObserver.removeOnGlobalFocusChangeListener(indicatorFocusChanged)
+        super.onDetachedFromWindow()
     }
 
     override fun requestChildFocus(child: View, focused: View) {
@@ -381,6 +416,7 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
     }
 
     override fun computeScroll() {
+        if (appsIndicator?.computeScroll() == true) postInvalidateOnAnimation()
         if (scroller.computeScrollOffset()) {
             scrollTo(scroller.currX, scroller.currY)
             postInvalidateOnAnimation()

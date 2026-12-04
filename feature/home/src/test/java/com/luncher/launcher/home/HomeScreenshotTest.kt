@@ -226,6 +226,23 @@ class HomeScreenshotTest {
         start(favorites = false).window.decorView.captureFocused("src/test/screenshots/home/home_screen.png")
     }
 
+    @Test
+    fun homeScreenFavorites() {
+        val activity = start()
+        activity.findViewById<AppTilesView>(R.id.home_favorites).computeScroll()
+        activity.window.decorView.captureFocused("src/test/screenshots/home/home_screen_favorites.png")
+    }
+
+    @Test
+    fun homeScreenFavoritesAfterMovingRight() {
+        val activity = start()
+        val favorites = activity.findViewById<AppTilesView>(R.id.home_favorites)
+        favorites.getChildAt(1).requestFocus()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        favorites.computeScroll()
+        activity.window.decorView.captureFocused("src/test/screenshots/home/home_screen_favorites_retracted.png")
+    }
+
     // A 4:3 screen, 720x540 dp: four tiles in a row, of about the size they have at 1080p.
     @Test
     @Config(qualifiers = "+w720dp")

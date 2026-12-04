@@ -49,18 +49,12 @@ wallpaper shown in them are not covered by Luncher's MIT license.
 - [x] Keep favorites in two independently ordered lines, with the full app grid one arrow away
 - [x] Optional Watch Next with source-app and content-type filters (Android 8.0+)
 - [x] App content channels with individual channel toggles and custom ordering (Android 8.0+)
-- [x] A Featured slideshow of Watch Next new releases and app channel picks, with app branding and details, above the favorites
+- [x] A Featured slideshow of Watch Next new releases and app channel picks (Android 8.0+)
 
 **On the way**
 
-- [ ] More appearance settings: tile size, spacing and much more
-- [ ] Wi-Fi, VPN and notifications in the status bar
-- [ ] Folders to group your apps
-- [ ] Screensaver options
-- [ ] Backup and import functionality for settings and the gallery
-- [ ] Support batch import of community icon packs
-- [ ] A lightweight animated background option (if possible)
-- [ ] More exotic features, such as the CPU temperature (if possible)
+- [ ] Stay on top of Luncher's upstream and merge new features and fixes
+- [ ] Some kind of plugin system for streaming guides?
 
 Have an idea? Suggest it in the [issues](https://github.com/CVasilakis/luncher/issues). If it fits Luncher's [design principles](#design-principles), it has a good chance of joining the list above.
 

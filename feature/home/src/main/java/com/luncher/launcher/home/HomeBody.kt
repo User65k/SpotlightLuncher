@@ -222,6 +222,14 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
             entryGeometry = favorites.tileGeometry
         }
         appsEntry.measure(exact(entryWidth), exact(entryHeight))
+        // TextView centers the text alone, but pins its top drawable to the padding.
+        // Fit both into a centered block, rather than leaving the icon at the tile's top edge.
+        val entryContentHeight = appsEntry.layout.height + appsEntry.compoundPaddingTop - appsEntry.paddingTop
+        val entryPadding = ((entryHeight - entryContentHeight) / 2).coerceAtLeast(0)
+        if (appsEntry.paddingTop != entryPadding || appsEntry.paddingBottom != entryPadding) {
+            appsEntry.setPadding(appsEntry.paddingLeft, entryPadding, appsEntry.paddingRight, entryPadding)
+            appsEntry.measure(exact(entryWidth), exact(entryHeight))
+        }
         val radius = favorites.paints.cornerRadius(entryHeight)
         entryRest.cornerRadius = radius
         entryFocused.cornerRadius = radius

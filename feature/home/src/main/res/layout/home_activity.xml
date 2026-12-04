@@ -143,6 +143,8 @@
                 android:singleLine="true"
                 android:ellipsize="end"
                 android:text="@string/home_favorites_apps"
+                android:drawableTop="@drawable/home_apps"
+                android:drawablePadding="8dp"
                 android:textColor="@color/text_primary"
                 android:textSize="@dimen/home_empty_text"
                 android:stateListAnimator="@animator/home_tile_focus" />

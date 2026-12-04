@@ -3,8 +3,11 @@ package com.luncher.launcher.home
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeAppImages
@@ -23,10 +26,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
+import java.time.Duration
 import java.util.Locale
+import kotlin.math.roundToInt
 import com.luncher.launcher.ui.R as UiR
 
 @RunWith(RobolectricTestRunner::class)
@@ -50,19 +57,15 @@ class AppFavoritesViewTest {
         controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         activity.setTheme(UiR.style.Theme_Luncher)
-        val graph = TestHomeGraph(activity)
         tiles = AppTilesView(activity, null).apply {
             tileGeometry = topLeftTiles
-            setPadding(48, 48, 48, 48)
+            // Keep the focused tile's zoom clear of the indicator probes at the screen's edge.
+            setPadding(dp(48), dp(24), dp(24), dp(24))
             clipChildren = false
             clipToPadding = false
-            favoriteRows = 2 to 2
-        }
-        for (app in arranged.favorites + arranged.secondFavorites) {
-            tiles.addView(AppTileView(activity, app, images, graph.preparedTileImages, tiles.paints))
         }
         activity.setContentView(tiles)
-        measureAndLayout()
+        setFavoriteRows(2, 2)
     }
 
     @After
@@ -72,6 +75,218 @@ class AppFavoritesViewTest {
         tiles.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY))
         tiles.layout(0, 0, 1080, 800)
+    }
+
+    private fun dp(value: Int) = (value * controller.get().resources.displayMetrics.density).roundToInt()
+
+    private fun setFavoriteRows(first: Int, second: Int) {
+        val activity = controller.get()
+        val graph = TestHomeGraph(activity)
+        val apps = arranged.favorites + arranged.secondFavorites
+        tiles.removeAllViews()
+        tiles.favoriteRows = first to second
+        repeat(first + second) { index ->
+            tiles.addView(AppTileView(activity, apps[index], images, graph.preparedTileImages, tiles.paints))
+        }
+        measureAndLayout()
+    }
+
+    private fun advance(millis: Long = 200) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+        tiles.computeScroll()
+    }
+
+    private fun <T> drawn(check: (Bitmap) -> T): T {
+        val bitmap = Bitmap.createBitmap(tiles.width, tiles.height, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            // Match the scroll translation a parent applies before drawing this view.
+            canvas.translate(-tiles.scrollX.toFloat(), -tiles.scrollY.toFloat())
+            tiles.draw(canvas)
+            return check(bitmap)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    // A quarter of the tile's height is clear of the centered icon and the rounded ends.
+    private fun edgeY(tile: View) = tile.top - tiles.scrollY + tile.height / 4
+
+    private fun rightEdge(bitmap: Bitmap, y: Int) =
+        (0 until dp(26)).lastOrNull { Color.alpha(bitmap.getPixel(it, y)) != 0 } ?: -1
+
+    private fun assertPillWidth(bitmap: Bitmap, tile: View, widthDp: Int) {
+        assertEquals("pill beside child ${tiles.indexOfChild(tile)}", dp(widthDp).toFloat(),
+            rightEdge(bitmap, edgeY(tile)) + 1f, 1f)
+    }
+
+    @Test
+    fun `populated lines draw tile high dark pills with a light contour and grid icon without taking focus`() {
+        assertTrue(tiles.getChildAt(0).requestFocusFromTouch())
+        advance()
+        drawn { bitmap ->
+            for (index in listOf(0, 2)) {
+                val tile = tiles.getChildAt(index)
+                val y = edgeY(tile)
+                val fill = bitmap.getPixel(dp(2), y)
+                assertPillWidth(bitmap, tile, 22)
+                assertTrue(Color.alpha(bitmap.getPixel(0, y)) > 0)
+                assertTrue(Color.alpha(fill) in 1..254)
+                assertTrue(Color.red(fill) < 128 && Color.green(fill) < 128 && Color.blue(fill) < 128)
+                val contour = (dp(19)..dp(22)).map { bitmap.getPixel(it, y) }.maxBy { Color.red(it) }
+                assertTrue(Color.red(contour) > Color.red(fill))
+                assertTrue(Color.alpha(contour) in 1..254)
+                assertEquals(0, bitmap.getPixel(dp(2), tile.top - 1))
+                assertTrue(Color.alpha(bitmap.getPixel(dp(2), tile.top + dp(2))) > 0)
+                assertTrue(Color.alpha(bitmap.getPixel(dp(2), tile.bottom - dp(2))) > 0)
+                assertEquals(0, bitmap.getPixel(dp(2), tile.bottom + 1))
+                assertEquals("rounded upper right corner", 0, bitmap.getPixel(dp(21), tile.top))
+                assertEquals("rounded lower right corner", 0, bitmap.getPixel(dp(21), tile.bottom - 1))
+                val centerY = tile.top + tile.height / 2
+                assertTrue("white grid inside the pill", (centerY - dp(8) until centerY + dp(8)).any { iconY ->
+                    (dp(3) until dp(19)).any { x -> Color.red(bitmap.getPixel(x, iconY)) > 220 }
+                })
+            }
+        }
+        val focusables = ArrayList<View>()
+        tiles.addFocusables(focusables, View.FOCUS_FORWARD)
+        assertEquals(4, tiles.childCount)
+        assertEquals(4, focusables.size)
+        assertTrue(focusables.all { it is AppTileView })
+    }
+
+    @Test
+    fun `column one of either logical line expands both pills and other focus retracts both`() {
+        setFavoriteRows(1, 3)
+        for ((index, width) in listOf(0 to 22, 2 to 10, 1 to 22, 3 to 10, 0 to 22)) {
+            assertTrue(tiles.getChildAt(index).requestFocusFromTouch())
+            advance()
+            drawn { bitmap ->
+                for (first in listOf(0, 1)) assertPillWidth(bitmap, tiles.getChildAt(first), width)
+            }
+        }
+        val outside = View(controller.get()).apply { isFocusableInTouchMode = true }
+        (tiles.parent as ViewGroup).addView(outside, 1, 1)
+        assertTrue(outside.requestFocusFromTouch())
+        assertFalse(tiles.hasFocus())
+        advance()
+        drawn { bitmap ->
+            for (first in listOf(0, 1)) assertPillWidth(bitmap, tiles.getChildAt(first), 10)
+        }
+    }
+
+    @Test
+    fun `pills retract over time without fading their fill`() {
+        tiles.getChildAt(0).requestFocusFromTouch()
+        advance()
+        val tile = tiles.getChildAt(0)
+        val opacity = drawn { Color.alpha(it.getPixel(dp(2), edgeY(tile))) }
+        assertTrue(opacity in 1..254)
+        // Otherwise Choreographer drains the focus zoom and advances past the intermediate frame.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        try {
+            tiles.getChildAt(1).requestFocusFromTouch()
+            drawn { assertPillWidth(it, tile, 22) }
+            advance(40)
+            val extent = drawn { bitmap ->
+                for (first in listOf(0, 2)) {
+                    val row = tiles.getChildAt(first)
+                    val width = rightEdge(bitmap, edgeY(row)) + 1
+                    assertTrue("partway through the 12 dp slide: $width px", width > dp(10) && width < dp(22))
+                    assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(row))))
+                }
+                rightEdge(bitmap, edgeY(tile))
+            }
+            tiles.requestLayout()
+            measureAndLayout()
+            drawn { assertEquals("a layout does not snap the slide", extent, rightEdge(it, edgeY(tile))) }
+            advance(160)
+            drawn { bitmap ->
+                for (first in listOf(0, 2)) {
+                    val row = tiles.getChildAt(first)
+                    assertPillWidth(bitmap, row, 10)
+                    assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(row))))
+                }
+            }
+        } finally {
+            ShadowChoreographer.setPaused(false)
+        }
+    }
+
+    @Test
+    fun `editing hides both pills and ending editing restores them`() {
+        tiles.getChildAt(0).requestFocusFromTouch()
+        advance()
+        for (editing in listOf(true, false)) {
+            tiles.editingFavorites = editing
+            measureAndLayout()
+            advance()
+            drawn { bitmap ->
+                for (first in listOf(0, 2)) {
+                    val tile = tiles.getChildAt(first)
+                    if (editing) assertEquals(-1, rightEdge(bitmap, edgeY(tile)))
+                    else assertPillWidth(bitmap, tile, 22)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `empty lines have no pill and a lone second line uses the first visual row`() {
+        for ((first, second) in listOf(4 to 0, 0 to 4)) {
+            setFavoriteRows(first, second)
+            tiles.getChildAt(0).requestFocusFromTouch()
+            advance()
+            val tile = tiles.getChildAt(0)
+            assertEquals(tiles.paddingTop, tile.top)
+            drawn { bitmap ->
+                assertPillWidth(bitmap, tile, 22)
+                for (y in 0 until tiles.height) {
+                    if (y !in tile.top until tile.bottom) assertEquals("no empty line pill at $y", -1, rightEdge(bitmap, y))
+                }
+            }
+        }
+        setFavoriteRows(0, 0)
+        advance()
+        drawn { bitmap ->
+            for (y in 0 until tiles.height) assertEquals(-1, rightEdge(bitmap, y))
+        }
+    }
+
+    @Test
+    fun `the ordinary app grid draws no All Apps pills`() {
+        tiles.favoriteRows = null
+        measureAndLayout()
+        tiles.getChildAt(0).requestFocusFromTouch()
+        advance()
+        drawn { bitmap ->
+            for (y in 0 until tiles.height) assertEquals(-1, rightEdge(bitmap, y))
+        }
+    }
+
+    @Test
+    fun `horizontal scrolling leaves pills at the edge while vertical scrolling follows their rows`() {
+        for ((index, width) in listOf(0 to 22, 1 to 10)) {
+            tiles.getChildAt(index).requestFocusFromTouch()
+            advance()
+            tiles.scrollTo(0, 0)
+            val opacity = drawn { Color.alpha(it.getPixel(dp(2), edgeY(tiles.getChildAt(0)))) }
+            tiles.scrollTo(dp(8), dp(6))
+            drawn { bitmap ->
+                for (first in listOf(0, 2)) {
+                    val tile = tiles.getChildAt(first)
+                    assertPillWidth(bitmap, tile, width)
+                    assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(tile))))
+                    val top = tile.top - tiles.scrollY
+                    val bottom = tile.bottom - tiles.scrollY
+                    assertEquals(0, bitmap.getPixel(dp(2), top - 1))
+                    assertTrue(Color.alpha(bitmap.getPixel(dp(2), top + dp(2))) > 0)
+                    assertTrue(Color.alpha(bitmap.getPixel(dp(2), bottom - dp(2))) > 0)
+                    assertEquals(0, bitmap.getPixel(dp(2), bottom + 1))
+                }
+            }
+        }
     }
 
     @Test
