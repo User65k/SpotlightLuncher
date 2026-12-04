@@ -102,7 +102,7 @@ jobs:
     timeout-minutes: 10
     permissions: {}
     env:
-      APK: luncher-v${{ needs.build.outputs.version }}.apk
+      APK: spotlightluncher-v${{ needs.build.outputs.version }}.apk
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -126,7 +126,7 @@ jobs:
           base64 -d <<< "$KEYSTORE_BASE64" > "$keystore"
           build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           "$build_tools/apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
-            --ks-key-alias luncher --v4-signing-enabled false --alignment-preserved true \
+            --ks-key-alias SpotlightLuncher --v4-signing-enabled false --alignment-preserved true \
             --out "$APK" app-release-unsigned.apk
       - name: Verify the signature, and take the checksum
         run: |
@@ -157,7 +157,7 @@ jobs:
       contents: read                               # for the checkout, as the workflow's default
     container: registry.gitlab.com/fdroid/fdroidserver:buildserver
     env:
-      APK: luncher-v${{ needs.build.outputs.version }}.apk
+      APK: spotlightluncher-v${{ needs.build.outputs.version }}.apk
       REBUILD: /home/vagrant/build/io.github.user65k.spotlightluncher
     defaults:
       run:
@@ -225,7 +225,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.build.outputs.version }}
       TAG: v${{ needs.build.outputs.version }}
-      APK: luncher-v${{ needs.build.outputs.version }}.apk
+      APK: spotlightluncher-v${{ needs.build.outputs.version }}.apk
       TAGGED: ${{ needs.build.outputs.tagged }}
     steps:
       - uses: actions/checkout@v7

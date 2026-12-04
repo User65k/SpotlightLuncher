@@ -34,12 +34,12 @@ Every release must be signed with the same key: Android installs an update only 
 signed with the key it was installed with. If the key is lost, a new release can't update the
 installed one, and users have to uninstall Luncher, losing its settings, to install it.
 
-It is made once, as a PKCS #12 keystore holding the key under the alias `luncher`. `keytool` asks
+It is made once, as a PKCS #12 keystore holding the key under the alias `SpotlightLuncher`. `keytool` asks
 for the keystore's password:
 
 ```bash
-keytool -genkeypair -keystore ~/luncher-release.p12 -storetype PKCS12 -alias luncher \
-  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Luncher"
+keytool -genkeypair -keystore ~/luncher-release.p12 -storetype PKCS12 -alias SpotlightLuncher \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=SpotlightLuncher"
 ```
 
 Keep the keystore and its password in two places outside the repository, e.g. a password manager
