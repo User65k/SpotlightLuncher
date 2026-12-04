@@ -253,6 +253,8 @@ class TvProviderContent internal constructor(
                 seasonNumber = optionalText("season_display_number"),
                 episodeNumber = optionalText("episode_display_number"),
                 releaseDate = optionalText("release_date"),
+                contentId = optionalText("content_id"),
+                isEpisode = Build.VERSION.SDK_INT >= 26 && number("type") == TvContract.PreviewPrograms.TYPE_TV_EPISODE.toLong(),
             )
         }
     }
@@ -273,7 +275,7 @@ class TvProviderContent internal constructor(
         val BASE_COLUMNS = arrayOf(
             "_id", "package_name", "title", "intent_uri", "poster_art_uri", "thumbnail_uri", "searchable", "browsable",
             "last_playback_position_millis", "duration_millis", "logo_uri", "short_description", "long_description",
-            "episode_title", "season_display_number", "episode_display_number", "release_date",
+            "episode_title", "season_display_number", "episode_display_number", "release_date", "content_id", "type",
         )
         val WATCH_COLUMNS = BASE_COLUMNS + arrayOf("watch_next_type", "last_engagement_time_utc_millis")
         val PREVIEW_COLUMNS = BASE_COLUMNS + arrayOf("channel_id", "weight")

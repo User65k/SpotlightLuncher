@@ -1,20 +1,56 @@
 package com.luncher.domain.content
 
-/** New Watch Next releases with artwork. The screen supplies hidden apps and Luncher's package. */
+/** New releases and unwatched channel content with artwork; the screen supplies hidden/own packages. */
 fun featuredPrograms(
     catalog: ContentCatalog,
     preferences: ContentPreferences,
     excludedPackages: Set<String> = emptySet(),
 ): List<ContentProgram> {
-    if (!preferences.watchNextEnabled || WatchNextType.NEW !in preferences.watchNextTypes) return emptyList()
-    return catalog.watchNext.filter {
-        it.watchNextType == WatchNextType.NEW && it.packageName.isNotBlank() &&
-            it.packageName !in excludedPackages && it.packageName !in preferences.disabledWatchNextSources &&
-            it.title.isNotBlank() && it.intentUri.isNotBlank() &&
-            (!it.posterUri.isNullOrBlank() || !it.thumbnailUri.isNullOrBlank())
-    }.distinctBy { it.packageName to it.id }
+    fun usable(program: ContentProgram) = program.packageName.isNotBlank() &&
+        program.packageName !in excludedPackages && program.title.isNotBlank() && program.intentUri.isNotBlank()
+    fun artwork(program: ContentProgram) = !program.posterUri.isNullOrBlank() || !program.thumbnailUri.isNullOrBlank()
+
+    // Don't let the row's card cap or missing artwork bring watched content back as a recommendation.
+    val watchNext = if (preferences.watchNextEnabled) catalog.watchNext.filter {
+        usable(it) && it.packageName !in preferences.disabledWatchNextSources && it.watchNextType in preferences.watchNextTypes
+    } else emptyList()
+    val featured = watchNext.filter { it.watchNextType == WatchNextType.NEW && artwork(it) }
+        .distinctBy { it.packageName to it.id }
         .sortedWith(compareByDescending<ContentProgram> { it.lastEngagementTime }.thenBy { it.id })
-        .take(MAX_FEATURED_PROGRAMS)
+        .take(MAX_FEATURED_PROGRAMS).toMutableList()
+
+    if (preferences.channelsEnabled) {
+        for (channel in orderedChannels(catalog.channels, preferences.channelOrder, emptyMap())) {
+            if (!preferences.channelEnabled(channel.identity) || channel.packageName in excludedPackages) continue
+            val candidates = channel.programs.filter { usable(it) && artwork(it) && it.packageName == channel.packageName }
+                .distinctBy { it.id }
+                .sortedWith(compareByDescending<ContentProgram> { it.weight }.thenBy { it.id })
+            var added = 0
+            for (program in candidates) {
+                if (watchNext.any { program.sameContent(it) || program.sameShow(it) }) continue
+                if (featured.any { program.sameContent(it) ||
+                        (it.watchNextType == null && program.packageName == it.packageName && program.id == it.id) }) continue
+                featured += program
+                if (++added == MAX_FEATURED_PER_CHANNEL) break
+            }
+        }
+    }
+    return featured
 }
 
+private fun ContentProgram.sameContent(other: ContentProgram): Boolean {
+    if (packageName != other.packageName) return false
+    // A publisher's explicit identities distinguish even same-title films (e.g. remakes).
+    if (!contentId.isNullOrBlank() && !other.contentId.isNullOrBlank()) return contentId == other.contentId
+    return intentUri == other.intentUri || (!episode() && !other.episode() && sameTitle(other))
+}
+
+private fun ContentProgram.sameShow(other: ContentProgram) =
+    packageName == other.packageName && (episode() || other.episode()) && sameTitle(other)
+
+private fun ContentProgram.sameTitle(other: ContentProgram) = title.trim().equals(other.title.trim(), ignoreCase = true)
+
+private fun ContentProgram.episode() = isEpisode || !episodeTitle.isNullOrBlank() || !seasonNumber.isNullOrBlank() || !episodeNumber.isNullOrBlank()
+
 const val MAX_FEATURED_PROGRAMS = 10
+const val MAX_FEATURED_PER_CHANNEL = 4

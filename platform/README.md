@@ -176,10 +176,18 @@ standard API 26 [TvContract columns](https://android.googlesource.com/platform/f
 including program `browsable`, playback position, duration, Watch Next type and engagement time,
 and preview channel id and weight. Optional program metadata uses `logo_uri`, `short_description`
 (falling back to `long_description`), `episode_title`, `season_display_number`,
-`episode_display_number` and `release_date`. Missing, blank or oversized optional strings become
-null without losing the program; every text value is bounded to 8,192 characters. Season and
-episode labels and release dates are kept as published, not parsed as numbers or dates. AOSP's [provider projection maps](https://android.googlesource.com/platform/packages/providers/TvProvider/+/refs/heads/main/src/com/android/providers/tv/TvProvider.java)
-expose them to ordinary readers. `browsable` requires system privilege to **write**, not to read
+`episode_display_number`, `release_date` and `content_id`. Missing, blank or oversized optional
+strings become null without losing the program; every text value is bounded to 8,192 characters.
+Season and episode labels and release dates are kept as published, not parsed as numbers or dates.
+Both program tables also supply `type`: `isEpisode` is true only for the standard
+`TYPE_TV_EPISODE`, even without episode display metadata. Other types, missing/null values and
+malformed numbers give false, without losing an otherwise readable program. This flag records
+only the published type, not an inference from episode labels; required-field checks stay unchanged.
+`content_id` is the publisher's public identity for copies of the same content, read from both
+Watch Next and preview programs and kept verbatim. Compare it only within the publishing package;
+the tables' `_id` values are independent row IDs, not shared content identities. AOSP's API 26
+[provider projection maps](https://android.googlesource.com/platform/packages/providers/TvProvider/+/android-8.0.0_r1/src/com/android/providers/tv/TvProvider.java)
+expose these columns to ordinary readers. `browsable` requires system privilege to **write**, not to read
 on a visible row. No private schema-discovery call or system-only write API is used; an OEM's
 missing/null required field is still treated as unusable, never as permission to show a row.
 

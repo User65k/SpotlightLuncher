@@ -488,8 +488,10 @@ Home/return during a queued or running artwork load.
 
 ### Featured new releases
 
-`featuredPrograms` in `:domain` selects up to ten NEW Watch Next entries, independently of the
-row's card limit, using the same master/type/source opt-ins and hidden-package exclusions.
+`featuredPrograms` in `:domain` combines NEW Watch Next releases with up to four eligible
+entries from each enabled app channel. Each source follows its own opt-ins; channel slides do
+not require Watch Next or its NEW type. Watched content and other episodes of watched shows are
+excluded from channel candidates, as described in [`:domain`](../../domain/README.md#published-tv-content).
 `HomeContent` passes candidates to `HomeFeatured` before its unchanged-row fast path, so a
 filtered poster disappears immediately even when the ordinary rows do not change. No second
 provider read or observer is needed.
@@ -528,9 +530,10 @@ to candidates or geometry cancel stale work, and stopping home cancels loads, po
 and rotation and clears both halves of a fade. A fresh access-checked candidate list is needed
 on return before loading can resume. Failed images are tried only once per input/size/session.
 
-`HomeFeaturedTest` covers background jobs, fallbacks, bounded retries, rotation and cancellation;
-`HomeFeaturedIntegrationTest` checks actual activity startup, filter changes even with unchanged
-rows, lifecycle and grid/content focus. `HomeFeaturedLayoutTest` checks the shared viewport and
+`HomeFeaturedTest` covers background jobs, fallbacks, bounded retries, rotation and cancellation,
+including separate Watch Next and preview row-ID namespaces; `HomeFeaturedIntegrationTest` checks
+actual activity startup, channel-only slides, watched-show updates and filter changes even with
+unchanged rows, lifecycle and grid/content focus. `HomeFeaturedLayoutTest` checks the shared viewport and
 caption bounds on every supported TV and language at API 33 and 36. `FeaturedContentViewTest`
 checks transparent feather pixels, crossfade timing and optional metadata; its screenshots use
 synthetic media and a colored wallpaper to expose an opaque fade.

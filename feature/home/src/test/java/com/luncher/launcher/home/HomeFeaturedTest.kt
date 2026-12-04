@@ -261,6 +261,70 @@ class HomeFeaturedTest {
     }
 
     @Test
+    fun `Watch Next and channel programs with the same package and row id both rotate and navigate`() {
+        val f = fixture
+        val watchNext = f.poster(program(1))
+        val channel = f.poster(watchNext.copy(watchNextType = null, title = "Channel film", intentUri = "movies://channel/1",
+            posterUri = "content://channel-posters/1"))
+        f.start(listOf(watchNext, channel))
+        f.complete()
+        assertEquals(watchNext, f.view.program)
+        f.advance(10_000)
+        assertEquals(1, f.jobs.pending)
+        f.complete()
+        assertEquals(channel, f.view.program)
+        f.advance(10_000)
+        f.complete()
+        assertEquals(watchNext, f.view.program)
+        f.focus()
+        for ((direction, expected) in listOf(1 to channel, -1 to watchNext)) {
+            f.navigate(direction)
+            assertEquals(1, f.jobs.pending)
+            f.complete()
+            assertEquals(expected, f.view.program)
+            f.activate()
+        }
+        assertEquals(listOf(channel, watchNext), f.launcher.opened)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
+    fun `removing a Watch Next slide clears it even when a channel has the same package and row id`() {
+        val f = fixture
+        val watchNext = f.poster(program(1))
+        val channel = f.poster(watchNext.copy(watchNextType = null, title = "Channel film", intentUri = "movies://channel/1",
+            posterUri = "content://channel-posters/1"))
+        f.start(listOf(watchNext, channel))
+        f.complete()
+        f.focus()
+        f.controller.show(listOf(channel), emptyMap())
+        assertNull(f.view.program)
+        assertEquals(View.GONE, f.view.visibility)
+        assertFalse(f.view.hasFocus())
+        f.complete()
+        assertEquals(channel, f.view.program)
+        assertEquals(1, f.visibleSlides())
+    }
+
+    @Test
+    fun `a Watch Next type update keeps the same focused slide without reloading its images`() {
+        val f = fixture
+        val first = f.poster(program(1))
+        f.start(listOf(first))
+        f.complete()
+        f.focus()
+        val updated = first.copy(watchNextType = WatchNextType.NEXT)
+        f.controller.show(listOf(updated), emptyMap())
+        assertEquals(updated, f.view.program)
+        assertTrue(f.view.hasFocus())
+        assertEquals(1, f.visibleSlides())
+        assertEquals(1, f.artwork.requests.size)
+        assertEquals(1, f.sources.requests.size)
+        assertEquals(0, f.jobs.pending)
+        assertFalse(f.hasPendingCallbacks())
+    }
+
+    @Test
     fun `a broken rotation target is not retried and stops rotation once only the current slide survives`() {
         val f = fixture
         val first = f.poster(program(1))

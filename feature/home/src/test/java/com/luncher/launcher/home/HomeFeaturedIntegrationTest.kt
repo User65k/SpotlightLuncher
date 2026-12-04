@@ -11,6 +11,7 @@ import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.content.ChannelId
 import com.luncher.domain.content.ContentArtwork
 import com.luncher.domain.content.ContentCatalog
 import com.luncher.domain.content.ContentChannel
@@ -70,7 +71,7 @@ class HomeFeaturedIntegrationTest {
     private var stopped = false
     private val home: HomeActivity get() = checkNotNull(controller).get()
 
-    private fun program(id: Long, owner: String, type: WatchNextType) = ContentProgram(
+    private fun program(id: Long, owner: String, type: WatchNextType?) = ContentProgram(
         id, owner, "Program $id", "intent:$id", posterUri = "content://posters/$owner/$id", watchNextType = type,
     )
 
@@ -146,14 +147,25 @@ class HomeFeaturedIntegrationTest {
         idle()
     }
 
-    private fun ready() {
-        settings.save(enabled)
+    private fun ready(preferences: ContentPreferences = enabled, expected: ContentProgram = featured) {
+        settings.save(preferences)
         start()
         step(JobPriority.CONTENT)
         step(JobPriority.FEATURED_ARTWORK) // poster, then the source-logo attempt
         step(JobPriority.FEATURED_ARTWORK)
         assertEquals(View.VISIBLE, header().visibility)
-        assertEquals(featured, header().program)
+        assertEquals(expected, header().program)
+    }
+
+    private fun readyChannel(preferences: ContentPreferences = enabled): ContentProgram {
+        val candidate = program(200, source, null)
+        content.catalog = ContentCatalog(
+            watchNext = listOf(program(1, otherSource, WatchNextType.CONTINUE)),
+            channels = listOf(ContentChannel(1, source, "Picks", listOf(candidate))),
+        )
+        artwork.images[checkNotNull(candidate.posterUri)] = bitmap()
+        ready(preferences, candidate)
+        return candidate
     }
 
     private fun assertNoHeaderSpace() {
@@ -291,9 +303,10 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
-    fun `Watch Next master disable clears the header while app channels remain enabled`() {
-        content.catalog = content.catalog.copy(channels = listOf(ContentChannel(1, otherSource, "Series",
-            listOf(program(200, otherSource, WatchNextType.CONTINUE).copy(watchNextType = null)))))
+    fun `Watch Next master disable clears NEW then loads an eligible channel slide`() {
+        val candidate = program(200, otherSource, null)
+        content.catalog = content.catalog.copy(channels = listOf(ContentChannel(1, otherSource, "Series", listOf(candidate))))
+        artwork.images[checkNotNull(candidate.posterUri)] = bitmap()
         ready()
         settings.save(enabled.copy(watchNextEnabled = false))
         assertEquals(View.GONE, header().visibility)
@@ -303,12 +316,122 @@ class HomeFeaturedIntegrationTest {
         assertNoHeaderSpace()
         settle()
         assertEquals(1, rows().size)
-        assertEquals(200L, rows().single().cards.single().program.id)
-        assertNoHeaderSpace()
+        assertEquals(candidate, rows().single().cards.single().program)
+        assertEquals(View.VISIBLE, header().visibility)
+        assertEquals(candidate, header().program)
         settings.save(ContentPreferences())
+        assertEquals(View.GONE, header().visibility)
+        assertNull(header().program)
         idle()
+        assertNoHeaderSpace()
         assertEquals(0, content.listenerCount)
         assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `channels alone load a slideshow independently of Watch Next master type and source opt outs`() {
+        val candidate = readyChannel(ContentPreferences(channelsEnabled = true, watchNextTypes = emptySet(),
+            disabledWatchNextSources = setOf(source)))
+        assertEquals(1, content.reads)
+        assertEquals(1, content.listenerCount)
+        assertEquals(1, rows().size)
+        assertEquals(candidate, rows().single().cards.single().program)
+        assertEquals(listOf(candidate.posterUri), artwork.requests.map { it.uri })
+        assertEquals(listOf(source), sources.requests.map { it.packageName })
+        assertFalse(header().hasFocus())
+        focusHeaderFrom(grid().getChildAt(0))
+        assertTrue(header().performClick())
+        assertEquals(listOf(candidate), launcher.opened)
+    }
+
+    @Test
+    fun `channel slides remain eligible with Watch Next on but NEW turned off`() {
+        val candidate = readyChannel(enabled.copy(watchNextTypes = WatchNextType.entries.toSet() - WatchNextType.NEW))
+        assertEquals(candidate, header().program)
+        assertEquals(2, rows().size)
+        assertEquals(WatchNextType.CONTINUE, rows().first().cards.single().program.watchNextType)
+    }
+
+    private fun assertChannelClearsBeforeRead(preferences: ContentPreferences) {
+        readyChannel()
+        val departed = grid().getChildAt(1)
+        focusHeaderFrom(departed)
+        val reads = content.reads
+        settings.save(preferences)
+        assertEquals(View.GONE, header().visibility)
+        assertNull(header().program)
+        assertEquals(reads, content.reads)
+        assertSame(departed, home.window.decorView.findFocus())
+        idle()
+        assertNoHeaderSpace()
+        settle()
+        assertNoHeaderSpace()
+        assertEquals(1, rows().size)
+        assertEquals(WatchNextType.CONTINUE, rows().single().cards.single().program.watchNextType)
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `turning off app channels clears their focused slide before a provider read`() {
+        assertChannelClearsBeforeRead(enabled.copy(channelsEnabled = false))
+    }
+
+    @Test
+    fun `disabling a channel source clears its focused slide before a provider read`() {
+        assertChannelClearsBeforeRead(enabled.copy(disabledChannelSources = setOf(source)))
+    }
+
+    @Test
+    fun `disabling an individual channel clears its focused slide before a provider read`() {
+        assertChannelClearsBeforeRead(enabled.copy(channelOverrides = mapOf(ChannelId(source, 1) to false)))
+    }
+
+    @Test
+    fun `removing a channel clears its focused slide as soon as the catalog is delivered`() {
+        val candidate = readyChannel()
+        val departed = grid().getChildAt(1)
+        focusHeaderFrom(departed)
+        content.catalog = content.catalog.copy(channels = emptyList())
+        content.changed()
+        assertEquals(candidate, header().program)
+        step(JobPriority.CONTENT)
+        assertNoHeaderSpace()
+        assertSame(departed, home.window.decorView.findFocus())
+        settle()
+        assertNoHeaderSpace()
+        assertEquals(0, jobs.pending)
+        assertEquals(1, rows().size)
+    }
+
+    @Test
+    fun `a new Watch Next episode excludes its shows channel slide even when content rows do not change`() {
+        keepRowsIndependentOfFeatured()
+        val candidate = program(200, source, null).copy(title = "A series", episodeTitle = "First episode", episodeNumber = "1",
+            contentId = "episode-1")
+        val continuing = content.catalog.watchNext.filter { it.watchNextType == WatchNextType.CONTINUE }
+        content.catalog = ContentCatalog(watchNext = continuing,
+            channels = listOf(ContentChannel(1, source, "Series", listOf(candidate))))
+        artwork.images[checkNotNull(candidate.posterUri)] = bitmap()
+        ready(expected = candidate)
+        val previousRows = rows()
+        assertEquals(2, previousRows.size)
+        val nextEpisode = program(300, source, WatchNextType.NEXT).copy(title = candidate.title,
+            episodeTitle = "Second episode", episodeNumber = "2", contentId = "episode-2")
+        content.catalog = content.catalog.copy(watchNext = continuing + nextEpisode)
+        content.changed()
+        assertEquals(candidate, header().program)
+        step(JobPriority.CONTENT)
+        assertNoHeaderSpace()
+        for (index in previousRows.indices) assertSame(previousRows[index], rows()[index])
+        settle()
+        assertNoHeaderSpace()
+        assertEquals(0, jobs.pending)
+        content.catalog = content.catalog.copy(watchNext = continuing)
+        content.changed()
+        step(JobPriority.CONTENT)
+        step(JobPriority.FEATURED_ARTWORK)
+        step(JobPriority.FEATURED_ARTWORK)
+        assertEquals(candidate, header().program)
     }
 
     @Test

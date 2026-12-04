@@ -46,7 +46,7 @@
 
 - [x] Optional Watch Next with source-app and content-type filters (Android 8.0+)
 - [x] App content channels with individual channel toggles and custom ordering (Android 8.0+)
-- [x] A Featured row of new releases (filled from Watch Next), with app branding and details, above the app grid
+- [x] A Featured slideshow of Watch Next new releases and app channel picks, with app branding and details, above the app grid
 
 **On the way**
 
@@ -79,8 +79,11 @@ Next episode, New, and Watchlist filters, and shows playback progress when the a
 duration. Both features are off by default, and require Android 8.0 or newer with a compatible
 TV listings provider.
 
-With Watch Next's **New** filter enabled, new releases also appear in a slideshow above the app
-grid, with the publishing app's logo and available details. Press **Up** from the first app row
+The Featured slideshow above the app grid shows Watch Next new releases while its **New**
+filter is enabled, plus up to four picks from each enabled app channel. Channel picks exclude
+content already in Watch Next; for a show, no other episode is featured while one is in Watch
+Next. Channel picks also work with Watch Next off. Each slide shows the publishing app's logo
+and available details. Press **Up** from the first app row
 to focus it, **Left/Right** to browse, and **OK** to open the shown content. **Down** returns to
 the app you left; **Up** reaches settings. It advances every 10 seconds when not focused, without
 taking focus from your apps. Artwork fades into your wallpaper at the left and underneath the

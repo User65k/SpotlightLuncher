@@ -344,8 +344,10 @@ internal class HomeFeatured(
 
     private fun matching(program: ContentProgram) = programs.firstOrNull { it.sameProgram(program) }
 
+    // Watch Next and preview row IDs are separate namespaces; Watch Next type updates are not.
     private fun ContentProgram.sameProgram(other: ContentProgram?) =
-        other != null && packageName == other.packageName && id == other.id
+        other != null && packageName == other.packageName && id == other.id &&
+            (watchNextType == null) == (other.watchNextType == null)
 
     private fun ContentProgram.sameArtwork(other: ContentProgram) =
         posterUri == other.posterUri && thumbnailUri == other.thumbnailUri && logoUri == other.logoUri

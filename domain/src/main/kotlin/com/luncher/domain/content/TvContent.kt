@@ -7,6 +7,7 @@ enum class WatchNextType { CONTINUE, NEXT, NEW, WATCHLIST }
 
 /** A published card. Its package owns the action; URI strings are untrusted input. */
 data class ContentProgram(
+    /** Provider row ID, local to its table; not a cross-table content identity. */
     val id: Long,
     val packageName: String,
     val title: String,
@@ -24,6 +25,10 @@ data class ContentProgram(
     val seasonNumber: String? = null,
     val episodeNumber: String? = null,
     val releaseDate: String? = null,
+    /** Publisher's public content identity, shared by copies; compare only within [packageName]. */
+    val contentId: String? = null,
+    /** Whether the publisher explicitly marks a TV episode; false also covers an unknown type. */
+    val isEpisode: Boolean = false,
 )
 
 data class ContentChannel(

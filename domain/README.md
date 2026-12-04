@@ -128,8 +128,11 @@ state, and ports for listings (`TvContent`), URI artwork (`ContentArtwork`), pub
 logos or icons (`ContentSourceImages`), safe playback launches (`ContentLauncher`) and the user's
 controls (`ContentSettings`). Listings and images are slow reads in jobs, with a cancellation
 predicate. `ContentProgram` optionally carries a logo URI, description, episode title, season and
-episode display numbers, and release date, alongside playback duration. Display numbers stay
-strings because publishers may use labels rather than digits; dates stay as published.
+episode display numbers, release date and public content ID, alongside playback duration. The
+content ID identifies copies within a publishing package; row IDs belong to separate provider
+tables. `isEpisode` preserves the published episode type even when the optional labels are
+missing. Display numbers stay strings because publishers may use labels rather than digits;
+dates stay as published.
 `TvContent.refresh` rechecks access after a permission change or an explicit retry and notifies
 listeners on main, even when the access state is unchanged. Android is watched only while there
 are listeners.
@@ -155,11 +158,21 @@ omits empty rows. Watch Next comes first, most recently engaged first; channels 
 order, then source name and id for new channels, their cards by descending published weight. At most 12 rows and 20 cards per row
 bound the rendered catalog. Models may hold more: the adapter also bounds what it reads.
 
-`featuredPrograms` selects only NEW Watch Next entries while Watch Next and its NEW type are
-enabled. It applies Watch Next's source exclusions and the screen's supplied hidden/own package
-exclusions, requires a title, action, publisher and poster or thumbnail, deduplicates by package
-and id, and returns at most ten entries by descending engagement time then id. Equal sort keys
-keep catalog order. Channel choices do not affect it.
+`featuredPrograms` starts with up to ten NEW Watch Next entries while Watch Next and its NEW
+type are enabled, in descending engagement time then id. Independently, enabled app channels
+append at most four eligible entries each, in saved channel order (package and id for new
+channels), with cards by descending published weight then id. Both sources require a title,
+action, publisher and poster or thumbnail, and apply their own source/channel controls and the
+screen's hidden/own package exclusions. Channel entries do not consume the ten-release limit.
+
+Channel candidates exclude copies already in enabled, usable Watch Next content, before its row
+cap and without requiring its artwork. Matching is package-scoped: public content IDs when both
+exist, otherwise the action or, for non-episodes, the trimmed case-insensitive title. Different
+explicit IDs keep same-title films distinct. The published episode type or an episode title,
+season or episode number identifies an episode; a matching show title on either side then
+excludes every channel episode or series card of that show. This depends on the publisher supplying consistent show titles. Copies across
+channels and the selected NEW releases are also omitted without consuming a channel's four
+places. Preview row IDs never collide with Watch Next row IDs.
 
 The shared fakes, including `FakeContentSourceImages` (images by package and recorded size
 requests), live in `src/testFixtures/…/content/`, with rule and fixture tests next to the

@@ -95,6 +95,7 @@ class TvProviderContentTest {
             "long_description" to "The longer description", "episode_title" to "The beginning",
             "season_display_number" to "Specials", "episode_display_number" to "Pilot",
             "release_date" to "2026-11-18", "duration_millis" to 90_000L,
+            "content_id" to " Movie:ABC/001 ",
         )
         provider.data["watch_next_program"] = listOf(program(1, *metadata))
         provider.data["channel"] = listOf(mapOf(
@@ -103,8 +104,10 @@ class TvProviderContentTest {
         provider.data["preview_program"] = listOf(program(2, *metadata))
         val catalog = contentJob { adapter.read { false } }
         val programs = catalog.watchNext + catalog.channels.single().programs
-        assertEquals(2, programs.size)
+        assertEquals(listOf(1L, 2L), programs.map { it.id })
+        assertEquals(listOf("movies://play/1", "movies://play/2"), programs.map { it.intentUri })
         for (program in programs) {
+            assertEquals(" Movie:ABC/001 ", program.contentId)
             assertEquals("content://logos/movies", program.logoUri)
             assertEquals("A new adventure", program.description)
             assertEquals("The beginning", program.episodeTitle)
@@ -112,6 +115,76 @@ class TvProviderContentTest {
             assertEquals("Pilot", program.episodeNumber)
             assertEquals("2026-11-18", program.releaseDate)
             assertEquals(90_000L, program.durationMillis)
+        }
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `content ids are optional bounded opaque strings in both program tables`() {
+        val programs = listOf(
+            program(1), program(2, "content_id" to null), program(3, "content_id" to ""),
+            program(4, "content_id" to " \n\t"), program(5, "content_id" to "c".repeat(8_193)),
+            program(6, "content_id" to "c".repeat(8_192)), program(7, "content_id" to "000123"),
+        )
+        provider.data["watch_next_program"] = programs
+        provider.data["channel"] = listOf(mapOf(
+            "_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1,
+        ))
+        provider.data["preview_program"] = programs
+        val catalog = contentJob { adapter.read { false } }
+        for (entries in listOf(catalog.watchNext, catalog.channels.single().programs)) {
+            assertEquals((1L..7L).toList(), entries.map { it.id })
+            assertEquals(listOf(null, null, null, null, null, "c".repeat(8_192), "000123"), entries.map { it.contentId })
+        }
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `only the standard published episode type marks programs as episodes in both tables`() {
+        val programs = listOf(
+            program(1, "type" to TvContract.PreviewPrograms.TYPE_TV_EPISODE),
+            program(2, "type" to TvContract.PreviewPrograms.TYPE_MOVIE),
+            program(3, "type" to TvContract.PreviewPrograms.TYPE_TV_SERIES),
+            program(4), program(5, "type" to null), program(6, "type" to "oops"),
+            program(7, "type" to "3.0"), program(8, "type" to 4_294_967_299L),
+            program(9, "type" to -1), program(10, "type" to 99),
+        )
+        provider.data["watch_next_program"] = programs
+        provider.data["channel"] = listOf(mapOf(
+            "_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1,
+        ))
+        provider.data["preview_program"] = programs
+        val catalog = contentJob { adapter.read { false } }
+        for (entries in listOf(catalog.watchNext, catalog.channels.single().programs)) {
+            assertEquals((1L..10L).toList(), entries.map { it.id })
+            assertEquals(listOf(true) + List(9) { false }, entries.map { it.isEpisode })
+            for (entry in entries) {
+                assertNull(entry.episodeTitle)
+                assertNull(entry.seasonNumber)
+                assertNull(entry.episodeNumber)
+            }
+        }
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `published episode type does not bypass required fields in either table`() {
+        val episode = "type" to TvContract.PreviewPrograms.TYPE_TV_EPISODE
+        val programs = listOf(
+            program(1, episode), program("bad", episode), program(2, episode, "title" to null),
+            program(3, episode, "intent_uri" to ""), program(4, episode, "package_name" to "bad/package"),
+            program(5, episode, "searchable" to null), program(6, episode, "browsable" to "bad"),
+        )
+        provider.data["watch_next_program"] = programs
+        provider.data["channel"] = listOf(mapOf(
+            "_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1,
+        ))
+        provider.data["preview_program"] = programs
+        val catalog = contentJob { adapter.read { false } }
+        for (entries in listOf(catalog.watchNext, catalog.channels.single().programs)) {
+            val entry = entries.single()
+            assertEquals(1L, entry.id)
+            assertTrue(entry.isEpisode)
         }
         assertEquals(ContentAccess.AVAILABLE, adapter.access())
     }
@@ -157,6 +230,8 @@ class TvProviderContentTest {
         assertNull(program.seasonNumber)
         assertNull(program.episodeNumber)
         assertNull(program.releaseDate)
+        assertNull(program.contentId)
+        assertFalse(program.isEpisode)
         assertEquals(ContentAccess.AVAILABLE, adapter.access())
     }
 
@@ -559,7 +634,8 @@ class TvProviderContentTest {
             TvContract.PreviewPrograms.COLUMN_LOGO_URI, TvContract.PreviewPrograms.COLUMN_SHORT_DESCRIPTION,
             TvContract.PreviewPrograms.COLUMN_LONG_DESCRIPTION, TvContract.PreviewPrograms.COLUMN_EPISODE_TITLE,
             TvContract.PreviewPrograms.COLUMN_SEASON_DISPLAY_NUMBER, TvContract.PreviewPrograms.COLUMN_EPISODE_DISPLAY_NUMBER,
-            TvContract.PreviewPrograms.COLUMN_RELEASE_DATE,
+            TvContract.PreviewPrograms.COLUMN_RELEASE_DATE, TvContract.PreviewPrograms.COLUMN_CONTENT_ID,
+            TvContract.PreviewPrograms.COLUMN_TYPE,
         )
         val CHANNEL_COLUMNS = setOf(
             TvContract.Channels._ID, TvContract.Channels.COLUMN_PACKAGE_NAME, TvContract.Channels.COLUMN_DISPLAY_NAME,
