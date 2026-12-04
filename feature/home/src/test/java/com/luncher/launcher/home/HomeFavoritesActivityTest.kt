@@ -249,9 +249,13 @@ class HomeFavoritesActivityTest {
         val next = checkNotNull(tile.focusSearch(direction))
         assertTrue(body().gridOpen)
         assertSame(grid(), next.parent)
-        assertEquals(if (direction == View.FOCUS_LEFT) id("f") else id("a"), (next as AppTileView).app.launchable)
-        next.requestFocus()
+        val gridRows = grid().tiles().groupBy { it.top }.toSortedMap().values.toList()
+        val row = gridRows[minOf(line, gridRows.lastIndex)]
+        val expected = if (direction == View.FOCUS_LEFT) row.maxBy { it.left } else row.minBy { it.left }
+        assertSame("entry uses the opposite edge of the corresponding grid row", expected, next)
+        assertTrue(next.isFocused)
         settle()
+        assertSame(next, focus())
         assertFalse(favorites().tile(name).requestFocus())
         assertNull(grid().aboveGrid?.invoke(next))
         assertNull(grid().belowGrid?.invoke(next))
