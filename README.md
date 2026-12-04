@@ -16,20 +16,18 @@
 
 <p align="center">It's made with privacy and performance in mind, to run smoothly even on old and weak Android TV devices, and still gives you plenty of customization options to shape it to your taste.</p>
 
-<p align="center">Also available in: <a href="README.zh-CN.md">简体中文</a></p>
-
 The banner artwork above is inherited from Luncher.
 
 ## Screenshots
 
 | | |
 |---|---|
-| ![The home screen](docs/images/screenshots/home.png) | ![The Featured slideshow](docs/images/screenshots/apps.png) |
-| Featured picks from Watch Next and app channels | Your apps over a custom wallpaper |
+| ![The home screen](docs/images/screenshots/home.png) | ![An app's menu](docs/images/screenshots/home-menu.png) |
+| Featured Artwork from your Apps | Arrange Favorites as you like |
 | ![Watch Next](docs/images/screenshots/watch-next.png) | ![App channels](docs/images/screenshots/channels.png) |
 | Continue watching with playback progress | Channel recommendations with details for the focused item |
-| ![A content card's menu](docs/images/screenshots/content-menu.png) | ![An app's menu](docs/images/screenshots/home-menu.png) |
-| Hold OK to remove a recommendation from SpotlightLuncher's list | Hold OK on an app for more options |
+| ![A content card's menu](docs/images/screenshots/content-menu.png) | ![The App Drawer](docs/images/screenshots/apps.png) |
+| Hold OK to remove a recommendation from SpotlightLuncher's list | All your apps in Lunchers neat grid |
 | ![The settings](docs/images/screenshots/settings.png) | ![The background editor](docs/images/screenshots/background.png) |
 | Settings and optional TV content | Pick a wallpaper, and dim or blur it |
 
