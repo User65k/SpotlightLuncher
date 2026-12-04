@@ -3,7 +3,9 @@ package com.luncher.launcher.home
 import android.graphics.RectF
 import android.os.Looper
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.luncher.domain.appearance.Appearance
 import com.luncher.domain.appearance.FakeAppearanceSettings
@@ -66,9 +68,10 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
         val source = app("movies").launchable.packageName
         val programs = (1L..20L).map {
             ContentProgram(it, source, "A title that is deliberately too long to fit in a card $it", "intent:$it",
-                watchNextType = WatchNextType.CONTINUE)
+                watchNextType = WatchNextType.CONTINUE, playbackPositionMillis = 15_000, durationMillis = 60_000)
         }
-        val catalog = ContentCatalog(programs, listOf(ContentChannel(1, source, "A channel", programs)))
+        val catalog = ContentCatalog(programs, listOf(ContentChannel(1, source, "A channel",
+            programs.map { it.copy(watchNextType = null) })))
         application.graph = object : TestHomeGraph(application) {
             override val installedApps = FakeInstalledApps((1..15).map { app("app%02d".format(it)) } + app("movies"))
             override val contentSettings = settings
@@ -144,6 +147,12 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
                 val title = card.findViewById<TextView>(R.id.home_content_title)
                 assertTrue("one ellipsized line, not clipped vertically", title.layout.height <= title.height - title.totalPaddingTop - title.totalPaddingBottom)
                 assertEquals(View.LAYOUT_DIRECTION_LTR, body.layoutDirection)
+                if (card.program.watchNextType != null) {
+                    val image = card.findViewById<ImageView>(R.id.home_content_artwork)
+                    val progress = card.findViewById<ProgressBar>(R.id.home_content_progress)
+                    assertInside(screen, bounds(image), "playback progress", bounds(progress))
+                    assertEquals(2_500, progress.progress)
+                }
             }
         }
         activity.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0).requestFocus()

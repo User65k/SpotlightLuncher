@@ -16,11 +16,16 @@ import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luncher.domain.appearance.FakeAppearanceSettings
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentAccess
+import com.luncher.domain.content.ChannelId
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.FakeContentSettings
 import com.luncher.domain.content.FakeTvContent
@@ -73,10 +78,14 @@ class ContentSourcesActivityTest {
 
     private fun launchThePanel(preferences: ContentPreferences = ContentPreferences()): ActivityScenario<SettingsActivity> {
         settings = FakeContentSettings(preferences)
-        content = FakeTvContent(availability = ContentAccess.AVAILABLE)
+        content = FakeTvContent(ContentCatalog(
+            watchNext = listOf(ContentProgram(1, movies, "Film", "movies://film"), ContentProgram(2, news, "News", "news://news")),
+            channels = listOf(ContentChannel(1, movies, "Picks", emptyList()), ContentChannel(2, movies, "Classics", emptyList()),
+                ContentChannel(1, news, "Headlines", emptyList())),
+        ), availability = ContentAccess.AVAILABLE)
         application.graph = object : AppGraph(application) {
             // Deliberately not label order: navigation must follow the screen's sorted sources.
-            override val installedApps = FakeInstalledApps(app("news"), app("movies"))
+            override val installedApps = FakeInstalledApps(app("news"), app("movies"), app("not_a_publisher"))
             override val appearanceSettings = FakeAppearanceSettings()
             override val contentSettings = settings
             override val tvContent = content
@@ -127,6 +136,25 @@ class ContentSourcesActivityTest {
 
     private fun master(label: Int, value: Int) = row(withText(label), SettingsR.string.settings_content_show, value)
     private fun source(label: String, stream: Int, value: Int) = row(withText(label), stream, value)
+    private fun channel(label: String, publisher: String, value: Int): Matcher<View> = allOf(
+        hasDescendant(allOf(withId(SettingsR.id.settings_content_label), withText(label))),
+        hasDescendant(allOf(withId(SettingsR.id.settings_content_detail), withText(publisher))),
+        hasDescendant(allOf(withId(SettingsR.id.settings_content_value), withText(value))),
+    )
+    private fun folder(channels: Boolean): Matcher<View> = hasDescendant(allOf(
+        withId(SettingsR.id.settings_content_label),
+        withText(if (channels) SettingsR.string.settings_content_channel_rows else SettingsR.string.settings_content_watch_next_sources),
+    ))
+    private fun openSources(channels: Boolean = false) {
+        downTo(folder(channels))
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        waitForSelected(if (channels) channel("Picks", "Movies", SettingsR.string.settings_appearance_on)
+            else source("Movies", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+    }
+    private fun closeSources(channels: Boolean = false) {
+        pressBack()
+        waitForSelected(folder(channels))
+    }
 
     /** ListView owns the focus; its selected child, not a label anywhere in the list, receives OK. */
     private fun selected(row: Matcher<View>): Matcher<View> = object : TypeSafeMatcher<View>() {
@@ -153,8 +181,7 @@ class ContentSourcesActivityTest {
     private fun assertStored(expected: ContentPreferences) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             assertEquals(expected, settings.read())
-            // Settings needs only access and preferences, never a catalog or permission retry.
-            assertEquals(0, content.reads)
+            // Opening a submenu may read listings, but it never requests access or retries it.
             assertEquals(0, content.refreshes)
         }
     }
@@ -202,41 +229,81 @@ class ContentSourcesActivityTest {
     }
 
     @Test
-    fun okOnAnAppsSource_changesOnlyThatStreamAndApp_andSurvivesClosingThePanel() {
+    @SdkSuppress(minSdkVersion = 26)
+    fun sourceSubmenus_toggleOnlyTheChosenPublisherOrChannel_andKeepChoicesAfterReopening() {
         val initial = ContentPreferences(watchNextEnabled = true, channelsEnabled = true)
         launchThePanel(initial).use {
             openContentFromTheSettingsPanel()
-            downTo(source("Movies", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+            openSources()
             press(KeyEvent.KEYCODE_DPAD_CENTER)
             waitForSelected(source("Movies", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
             assertStored(initial.copy(disabledWatchNextSources = setOf(movies)))
-
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForSelected(source("News", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+            // No installed-only app follows the two actual Watch Next publishers.
             press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForSelected(source("Movies", SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_on))
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForSelected(source("News", SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_on))
+            waitForSelected(source("News", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+            closeSources()
+            openSources(channels = true)
             press(KeyEvent.KEYCODE_DPAD_CENTER)
-            waitForSelected(source("News", SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_off))
-            val saved = initial.copy(disabledWatchNextSources = setOf(movies), disabledChannelSources = setOf(news))
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_appearance_off))
+            val saved = initial.copy(disabledWatchNextSources = setOf(movies), channelOverrides = mapOf(ChannelId(movies, 1) to false))
             assertStored(saved)
-
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(channel("Classics", "Movies", SettingsR.string.settings_appearance_on))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(channel("Headlines", "News", SettingsR.string.settings_appearance_on))
+            closeSources(channels = true)
             backToTheSettingsPanel()
             openContent()
-            downTo(source("Movies", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForSelected(source("News", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForSelected(source("Movies", SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_on))
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForSelected(source("News", SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_off))
-            assertStored(saved)
-
-            // Showing News channels again must leave Movies' Watch Next disabled.
+            downTo(folder(channels = true))
             press(KeyEvent.KEYCODE_DPAD_CENTER)
-            waitForSelected(source("News", SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_on))
-            assertStored(initial.copy(disabledWatchNextSources = setOf(movies)))
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_appearance_off))
+            assertStored(saved)
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_appearance_on))
+            assertStored(saved.copy(channelOverrides = mapOf(ChannelId(movies, 1) to true)))
+            closeSources(channels = true)
+            backToTheSettingsPanel()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    fun rightThenUpOrDown_reordersTheHeldChannel_andLeftOrBackStopsMovingWithoutClosingTheSubmenu() {
+        val initial = ContentPreferences(channelsEnabled = true)
+        launchThePanel(initial).use {
+            openContentFromTheSettingsPanel()
+            openSources(channels = true)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_content_move))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_content_move))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_content_move))
+            assertStored(initial.copy(channelOrder = listOf(ChannelId(movies, 2), ChannelId(news, 1), ChannelId(movies, 1))))
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_content_move))
+            pressBack()
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_appearance_on))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(channel("Headlines", "News", SettingsR.string.settings_appearance_on))
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForSelected(channel("Headlines", "News", SettingsR.string.settings_content_move))
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForSelected(channel("Headlines", "News", SettingsR.string.settings_appearance_on))
+            val saved = initial.copy(channelOrder = listOf(ChannelId(movies, 2), ChannelId(movies, 1), ChannelId(news, 1)))
+            assertStored(saved)
+            closeSources(channels = true)
+            backToTheSettingsPanel()
+            openContent()
+            downTo(folder(channels = true))
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForSelected(channel("Classics", "Movies", SettingsR.string.settings_appearance_on))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_appearance_on))
+            assertStored(saved)
+            closeSources(channels = true)
             backToTheSettingsPanel()
         }
     }

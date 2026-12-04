@@ -36,4 +36,12 @@
     <dimen name="home_content_gap">32dp</dimen>
     <dimen name="home_content_frame">2dp</dimen>
     <dimen name="home_content_zoom_room">24dp</dimen>
+    <!-- Playback progress inset within Watch Next artwork, clear of its rounded corners. -->
+    <dimen name="home_content_progress_height">3dp</dimen>
+    <dimen name="home_content_progress_inset">8dp</dimen>
+    <!-- Decorative Watch Next header; caption uses :ui's screen_padding_horizontal. -->
+    <dimen name="home_featured_max_height">220dp</dimen>
+    <dimen name="home_featured_caption_inset">12dp</dimen>
+    <dimen name="home_featured_caption_gap">4dp</dimen>
+    <dimen name="home_featured_logo_size">24dp</dimen>
 </resources>

@@ -65,4 +65,9 @@
     <string name="home_content_description">\u2068<xliff:g id="title" example="Episode 2">%1$s</xliff:g>\u2069 · \u2068<xliff:g id="source" example="Movies">%2$s</xliff:g>\u2069</string>
     <!-- Toast when the publishing app no longer has a safe action that opens this content. -->
     <string name="home_content_unavailable">This content can\'t be opened</string>
+    <!-- Optional published metadata in the decorative Watch Next header. Numbers may be names
+         supplied by an app (e.g. "Specials"), not just integers. Duration is whole minutes. -->
+    <string name="home_featured_season">Season \u2068<xliff:g id="season" example="2">%1$s</xliff:g>\u2069</string>
+    <string name="home_featured_episode">Episode \u2068<xliff:g id="episode" example="3">%1$s</xliff:g>\u2069</string>
+    <string name="home_featured_duration"><xliff:g id="minutes" example="45">%1$d</xliff:g> min</string>
 </resources>

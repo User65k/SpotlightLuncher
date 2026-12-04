@@ -15,6 +15,7 @@ import com.luncher.domain.content.ContentCatalog
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentRow
 import com.luncher.domain.content.contentRows
+import com.luncher.domain.content.featuredPrograms
 import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.LatestRequest
 
@@ -26,6 +27,7 @@ internal class HomeContent(
     private val graph: HomeGraph,
 ) {
     private val handler = Handler(Looper.getMainLooper())
+    private val featured = HomeFeatured(body.findViewById(R.id.home_featured), body, graph, handler)
     private var request: LatestRequest? = null
     private var started = false
     private var watching = false
@@ -47,14 +49,15 @@ internal class HomeContent(
     private val placeholders = ArrayList<Placeholder>()
     private val rowBounds = Rect()
     private val updateVisible = Runnable { updateArtwork() }
-    private val layoutChanged = ViewTreeObserver.OnGlobalLayoutListener { scheduleArtwork() }
-    private val scrollChanged = ViewTreeObserver.OnScrollChangedListener { scheduleArtwork() }
+    private val layoutChanged = ViewTreeObserver.OnGlobalLayoutListener { featured.layout(); scheduleArtwork() }
+    private val scrollChanged = ViewTreeObserver.OnScrollChangedListener { featured.layout(); scheduleArtwork() }
     private val settingsChanged: () -> Unit = { refresh() }
     private val contentChanged: () -> Unit = { refresh() }
 
     fun start() {
         if (started) return
         started = true
+        featured.start()
         resumed = false
         graph.contentSettings.addListener(settingsChanged)
         body.viewTreeObserver.addOnGlobalLayoutListener(layoutChanged)
@@ -75,6 +78,7 @@ internal class HomeContent(
     fun stop() {
         if (!started) return
         started = false
+        featured.stop()
         graph.contentSettings.removeListener(settingsChanged)
         unwatch()
         request?.stop()
@@ -142,6 +146,7 @@ internal class HomeContent(
 
     private fun render() {
         val names = sources.mapValues { it.value.name }
+        featured.show(featuredPrograms(catalog, preferences, excluded + body.context.packageName), names)
         val next = contentRows(catalog, preferences, body.context.getString(R.string.home_content_watch_next), names,
             excludedPackages = excluded + body.context.packageName)
         if (next == rendered && (next.isEmpty() || sources == renderedSources)) {

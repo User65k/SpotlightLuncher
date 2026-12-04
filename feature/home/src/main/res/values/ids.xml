@@ -4,5 +4,13 @@
     <item name="home_content_heading" type="id" />
     <item name="home_content_card" type="id" />
     <item name="home_content_artwork" type="id" />
+    <item name="home_content_progress" type="id" />
     <item name="home_content_title" type="id" />
+    <!-- Repeated in the two complete slides while the featured header crossfades. -->
+    <item name="home_featured_logo" type="id" />
+    <item name="home_featured_source" type="id" />
+    <item name="home_featured_title" type="id" />
+    <item name="home_featured_episode" type="id" />
+    <item name="home_featured_details" type="id" />
+    <item name="home_featured_description" type="id" />
 </resources>

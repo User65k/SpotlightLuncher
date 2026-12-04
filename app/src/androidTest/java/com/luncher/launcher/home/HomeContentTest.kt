@@ -39,6 +39,7 @@ import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.FakeContentArtwork
 import com.luncher.domain.content.FakeContentLauncher
 import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeContentSourceImages
 import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.content.MAX_PROGRAMS_PER_ROW
 import com.luncher.domain.content.WatchNextType
@@ -99,7 +100,7 @@ class HomeContentTest {
         id, source, "Program $id", "intent://program/$id", watchNextType = WatchNextType.CONTINUE,
     )
 
-    private fun launchWithContent(): ActivityScenario<HomeActivity> {
+    private fun launchWithContent(featured: Boolean = false): ActivityScenario<HomeActivity> {
         launcher = FakeContentLauncher()
         application.graph = object : AppGraph(application) {
             override val installedApps = FakeInstalledApps(List(APP_COUNT) { app("app%02d".format(it + 1)) })
@@ -113,13 +114,21 @@ class HomeContentTest {
             override val contentSettings = FakeContentSettings(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
             override val tvContent = FakeTvContent(
                 ContentCatalog(
-                    watchNext = (1L..(MAX_PROGRAMS_PER_ROW + 3).toLong()).map(::program),
+                    watchNext = (1L..(MAX_PROGRAMS_PER_ROW + 3).toLong()).map { id ->
+                        val entry = program(id)
+                        if (featured && id == 1L) entry.copy(watchNextType = WatchNextType.NEW, posterUri = "content://sample/poster") else entry
+                    },
                     channels = listOf(ContentChannel(1, source, "Films", (101L..103L).map(::program))),
                 ),
                 availability = ContentAccess.AVAILABLE,
             )
             override val contentLauncher = launcher
-            override val contentArtwork = FakeContentArtwork<Bitmap>()
+            override val contentArtwork = FakeContentArtwork<Bitmap>().apply {
+                if (featured) images["content://sample/poster"] = plainImage(640, 360)
+            }
+            override val contentSourceImages = FakeContentSourceImages<Bitmap>().apply {
+                if (featured) images[source] = plainImage(48, 48)
+            }
             // No installed packages, artwork providers, kept tile images or wallpaper files needed.
             override val appImages = FakeAppImages { _, _, width, height -> plainImage(width, height) }
             override val appBanners = FakeAppImages { _, _, width, height -> plainImage(width, height) }
@@ -163,7 +172,9 @@ class HomeContentTest {
             if (matchesNow(card("watch_next", 1), hasFocus())) break
             scenario.onActivity { activity ->
                 val grid = activity.findViewById<ViewGroup>(HomeR.id.home_apps)
-                assertEquals(activity.findViewById<ViewGroup>(HomeR.id.home_body).height, grid.height)
+                val header = activity.findViewById<View>(HomeR.id.home_featured)
+                val headerHeight = if (header.visibility == View.GONE) 0 else header.height
+                assertEquals(activity.findViewById<ViewGroup>(HomeR.id.home_body).height, headerHeight + grid.height)
                 assertTrue("Before Down ${step + 1}, focus must still be in the grid until its bottom row", grid.hasFocus())
                 val focused = checkNotNull(grid.findFocus())
                 departedTile = focused.contentDescription.toString()
@@ -226,6 +237,30 @@ class HomeContentTest {
             waitForCard(channelRow, 102)
             scenario.onActivity { assertEquals(listOf(program(2), program(102)), launcher.opened) }
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
+        }
+    }
+
+    @Test
+    fun readyFeaturedHeader_doesNotTakeFocus_andContentReturnsToTheDepartedTile() {
+        launchWithContent(featured = true).use { scenario ->
+            waitUntil(withId(HomeR.id.home_featured), isCompletelyDisplayed())
+            scenario.onActivity { activity ->
+                val header = activity.findViewById<View>(HomeR.id.home_featured)
+                val grid = activity.findViewById<View>(HomeR.id.home_apps)
+                assertTrue(header.height > 0)
+                assertTrue(!header.hasFocusable())
+                assertEquals(header.bottom, grid.top)
+            }
+            val departedTile = downIntoContent(scenario)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard("watch_next", 2)
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitUntil(withContentDescription(departedTile), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(withId(HomeR.id.home_featured), isCompletelyDisplayed())
+            scenario.onActivity { activity ->
+                assertEquals(0, activity.findViewById<View>(HomeR.id.home_body).scrollY)
+                assertTrue(launcher.opened.isEmpty())
+            }
         }
     }
 

@@ -1,12 +1,15 @@
 package com.luncher.domain.content
 
-/** Separate opt-ins and per-package filters for Watch Next and preview channels. */
+/** Separate opt-ins, Watch Next source filters and individual channel choices. */
 data class ContentPreferences(
     val watchNextEnabled: Boolean = false,
     val channelsEnabled: Boolean = false,
     val disabledWatchNextSources: Set<String> = emptySet(),
     val disabledChannelSources: Set<String> = emptySet(),
     val watchNextTypes: Set<WatchNextType> = WatchNextType.entries.toSet(),
+    // Explicit channel choices override the legacy package exclusion without enabling its siblings.
+    val channelOverrides: Map<ChannelId, Boolean> = emptyMap(),
+    val channelOrder: List<ChannelId> = emptyList(),
 )
 
 interface ContentSettings {
@@ -39,9 +42,8 @@ fun contentRows(
         if (programs.isNotEmpty()) rows += ContentRow("watch_next", watchNextTitle, programs)
     }
     if (preferences.channelsEnabled) {
-        for (channel in catalog.channels.sortedWith(compareBy<ContentChannel> { sourceNames[it.packageName] ?: it.packageName }
-            .thenBy { it.id })) {
-            if (channel.packageName in preferences.disabledChannelSources || channel.packageName in excludedPackages) continue
+        for (channel in orderedChannels(catalog.channels, preferences.channelOrder, sourceNames)) {
+            if (!preferences.channelEnabled(channel.identity) || channel.packageName in excludedPackages) continue
             val programs = channel.programs.filter { usable(it) && it.packageName == channel.packageName }
                 .distinctBy { it.id }
                 .sortedWith(compareByDescending<ContentProgram> { it.weight }.thenBy { it.id })

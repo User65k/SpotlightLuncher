@@ -24,6 +24,24 @@
     <string name="settings_content_channels">App channels</string>
     <!-- Below either master switch: each changes whether its content shows on the home screen. -->
     <string name="settings_content_show">Show on home screen</string>
+    <!-- Folder and submenu title: only apps with published Watch Next entries. -->
+    <string name="settings_content_watch_next_sources">Watch Next apps</string>
+    <!-- Folder and submenu title for individual published channels. -->
+    <string name="settings_content_channel_rows">Channels</string>
+    <!-- Context below a source submenu entry. -->
+    <string name="settings_content_sources">Published sources</string>
+    <!-- A folder's end mark, not a directional key. -->
+    <string name="settings_content_open" translatable="false">›</string>
+    <!-- A selected channel's chip while Up and Down move it. -->
+    <string name="settings_content_move">Move</string>
+    <!-- Above the channel list: Right is always the physical remote key, including in RTL. -->
+    <string name="settings_content_channels_hint">OK: on/off · Right: move</string>
+    <!-- Above the channel list while a row is held for reordering. -->
+    <string name="settings_content_moving_hint">Up/Down: move · Left/Back: done</string>
+    <!-- In a source submenu until its catalog job finishes. -->
+    <string name="settings_content_loading">Loading sources…</string>
+    <!-- A source submenu with no readable published entries. -->
+    <string name="settings_content_no_sources">No published sources</string>
     <!-- Watch Next type: a program started but not finished. -->
     <string name="settings_content_continue">Continue watching</string>
     <!-- Watch Next type: the next episode of a series. -->

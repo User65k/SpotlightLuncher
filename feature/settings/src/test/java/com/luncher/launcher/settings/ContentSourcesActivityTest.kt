@@ -19,6 +19,11 @@ import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.apps.InstalledApps
 import com.luncher.domain.content.ContentAccess
 import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.ChannelId
+import com.luncher.domain.content.channelEnabled
+import com.luncher.domain.jobs.ManualJobs
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentSettings
 import com.luncher.domain.content.FakeContentSettings
@@ -47,7 +52,15 @@ class ContentSourcesActivityTest {
 
     private val apps = FakeInstalledApps(app("news"), app("movies"))
     private val stored = FakeContentSettings()
-    private val provider = FakeTvContent()
+    private val movieChannel = ChannelId("com.example.movies", 1)
+    private val jobs = ManualJobs()
+    private val provider = FakeTvContent(ContentCatalog(
+        watchNext = listOf(ContentProgram(1, "com.example.movies", "Film", "movies://film"),
+            ContentProgram(2, "com.example.news", "News", "news://news")),
+        channels = listOf(ContentChannel(1, "com.example.movies", "Picks", emptyList()),
+            ContentChannel(2, "com.example.movies", "Classics", emptyList()),
+            ContentChannel(1, "com.example.news", "Headlines", emptyList())),
+    ))
     private var access = ContentAccess.AVAILABLE
     private var accessReads = 0
     private var refreshes = 0
@@ -76,7 +89,10 @@ class ContentSourcesActivityTest {
                 refreshing = false
             }
         }
-        override fun read(stopped: () -> Boolean): ContentCatalog = error("The settings panel must not load a catalog")
+        override fun read(stopped: () -> Boolean): ContentCatalog {
+            check(jobs.running) { "Catalog reads must run in a job" }
+            return provider.read(stopped)
+        }
         override fun addListener(listener: () -> Unit) { contentListeners += listener; provider.addListener(listener) }
         override fun removeListener(listener: () -> Unit) { contentListeners -= listener; provider.removeListener(listener) }
     }
@@ -96,6 +112,7 @@ class ContentSourcesActivityTest {
     fun useFakes() {
         val application = RuntimeEnvironment.getApplication() as SettingsTestApplication
         application.graph = object : TestSettingsGraph() {
+            override val jobs = this@ContentSourcesActivityTest.jobs
             override val tvContent = this@ContentSourcesActivityTest.tvContent
             override val contentSettings = this@ContentSourcesActivityTest.contentSettings
             override val installedApps = this@ContentSourcesActivityTest.installedApps
@@ -114,6 +131,18 @@ class ContentSourcesActivityTest {
         assertTrue("No row $label / $detail", position >= 0)
         list().performItemClick(row(position), position, list().adapter.getItemId(position))
     }
+    private fun ContentSourcesActivity.press(key: Int) {
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+    private fun finishLoad() { jobs.runAll(); shadowOf(Looper.getMainLooper()).idle() }
+    private fun ContentSourcesActivity.openSources(channels: Boolean = false) {
+        click(if (channels) "Channels" else "Watch Next apps")
+        finishLoad()
+    }
+    private fun ContentSourcesActivity.root() = press(KeyEvent.KEYCODE_DPAD_LEFT)
+
     private fun ContentSourcesActivity.result(granted: Boolean) {
         val request = checkNotNull(shadowOf(this).lastRequestedPermission)
         onRequestPermissionsResult(request.requestCode, request.requestedPermissions,
@@ -129,7 +158,10 @@ class ContentSourcesActivityTest {
         assertEquals(ContentPreferences(), stored.read())
         assertEquals(listOf("Off", "Off"), activity.rows().drop(1).take(2).map { it.value() })
         assertEquals(listOf("Continue watching", "Next episode", "New content", "Watchlist"), activity.rows().drop(3).take(4).map { it.label() })
-        assertTrue(activity.rows().drop(3).all { it.value() == "On" })
+        assertTrue(activity.rows().drop(3).take(4).all { it.value() == "On" })
+        assertEquals(listOf("Watch Next apps", "Channels"), activity.rows().drop(7).map { it.label() })
+        assertEquals(0, provider.reads)
+        assertEquals(0, jobs.pending)
         assertEquals(0, saves)
         assertEquals(0, refreshes)
         assertNull(shadowOf(activity).lastRequestedPermission)
@@ -164,7 +196,7 @@ class ContentSourcesActivityTest {
     }
 
     @Test
-    fun `all preferences can be configured ahead of access without a refresh or permission prompt`() {
+    fun `masters and types can be configured ahead of access without a refresh or permission prompt`() {
         val activity = start().get()
         for (state in ContentAccess.entries) {
             access = state
@@ -173,14 +205,12 @@ class ContentSourcesActivityTest {
             activity.click("Watch Next", "Show on home screen")
             activity.click("App channels", "Show on home screen")
             activity.click("Continue watching")
-            activity.click("Movies", "Watch Next")
-            activity.click("News", "App channels")
+
             assertEquals("preferences with $state", ContentPreferences(
                 watchNextEnabled = true,
                 channelsEnabled = true,
                 watchNextTypes = WatchNextType.entries.toSet() - WatchNextType.CONTINUE,
-                disabledWatchNextSources = setOf("com.example.movies"),
-                disabledChannelSources = setOf("com.example.news"),
+
             ), stored.read())
         }
         assertEquals(0, refreshes)
@@ -223,46 +253,65 @@ class ContentSourcesActivityTest {
     }
 
     @Test
-    fun `lists each installed package once per stream by its device label, not activity or custom name`() {
+    fun `source submenus list actual publishers once by device label and not every installed app`() {
         val movies = app("movies")
         val secondActivity = movies.copy(launchable = movies.launchable.copy(activityName = "com.example.movies.Other"), label = "Z movies")
         val own = app("luncher").copy(launchable = app("luncher").launchable.copy(packageName = RuntimeEnvironment.getApplication().packageName))
-        apps.apps = listOf(app("news"), secondActivity, movies, own)
+        apps.apps = listOf(app("news"), secondActivity, movies, own, app("unused"))
         val activity = start().get()
-        val sources = activity.rows().drop(7)
-
-        assertEquals(listOf("Movies", "News", "Movies", "News"), sources.map { it.label() })
-        assertEquals(listOf("Watch Next", "Watch Next", "App channels", "App channels"), sources.map { it.detail() })
-        assertTrue(sources.all { it.value() == "On" })
+        assertFalse(activity.rows().any { it.label() == "Movies" })
+        activity.openSources()
+        assertEquals(listOf("Movies", "News"), activity.rows().map { it.label() })
+        assertTrue(activity.rows().all { it.detail() == "Watch Next" && it.value() == "On" })
+        activity.root()
+        activity.openSources(channels = true)
+        assertEquals(listOf("Picks", "Classics", "Headlines"), activity.rows().map { it.label() })
+        assertEquals(listOf("Movies", "Movies", "News"), activity.rows().map { it.detail() })
     }
 
     @Test
     fun `source filters are independent and master switches never reset them`() {
         val activity = start().get()
+        activity.openSources()
         activity.click("Movies", "Watch Next")
         assertEquals(setOf("com.example.movies"), stored.read().disabledWatchNextSources)
         assertTrue(stored.read().disabledChannelSources.isEmpty())
-        activity.click("News", "App channels")
-        assertEquals(setOf("com.example.news"), stored.read().disabledChannelSources)
+        activity.root()
+        activity.openSources(channels = true)
+        activity.click("Picks")
+        assertFalse(stored.read().channelEnabled(movieChannel))
+        assertEquals("On", activity.rows()[1].value())
+        activity.root()
         activity.click("Watch Next", "Show on home screen")
         activity.click("Watch Next", "Show on home screen")
         activity.click("App channels", "Show on home screen")
         activity.click("App channels", "Show on home screen")
-        assertEquals(ContentPreferences(disabledWatchNextSources = setOf("com.example.movies"), disabledChannelSources = setOf("com.example.news")), stored.read())
+        assertEquals(ContentPreferences(disabledWatchNextSources = setOf("com.example.movies"),
+            channelOverrides = mapOf(movieChannel to false)), stored.read())
+        activity.openSources()
         activity.click("Movies", "Watch Next")
-        activity.click("News", "App channels")
-        assertEquals(ContentPreferences(), stored.read())
+        activity.root()
+        activity.openSources(channels = true)
+        activity.click("Picks")
+        assertTrue(stored.read().channelEnabled(movieChannel))
     }
 
     @Test
-    fun `installed source changes show at once and an app removed and returned keeps its choices`() {
+    fun `publisher changes reload the catalog and returning sources keep their choices`() {
         val activity = start().get()
+        activity.openSources()
         activity.click("Movies", "Watch Next")
-        apps.apps = listOf(app("news"))
-        assertEquals(listOf("News", "News"), activity.rows().drop(7).map { it.label() })
+        val original = provider.catalog
+        provider.catalog = original.copy(watchNext = original.watchNext.drop(1))
+        provider.changed()
+        finishLoad()
+        assertEquals(listOf("News"), activity.rows().map { it.label() })
         apps.apps = listOf(app("movies").copy(label = "Cinema"), app("news"))
-        assertEquals(listOf("Cinema", "News", "Cinema", "News"), activity.rows().drop(7).map { it.label() })
-        assertEquals(listOf("Off", "On"), activity.rows().filter { it.label() == "Cinema" }.map { it.value() })
+        provider.catalog = original
+        provider.changed()
+        finishLoad()
+        assertEquals(listOf("Cinema", "News"), activity.rows().map { it.label() })
+        assertEquals("Off", activity.rows().first().value())
     }
 
     @Test
@@ -280,7 +329,7 @@ class ContentSourcesActivityTest {
         assertEquals(reads, listOf(accessReads, settingsReads, appReads))
         controller.restart().start().resume().visible()
         assertEquals("On", controller.get().rows()[2].value())
-        assertEquals(listOf("Music", "Music"), controller.get().rows().drop(7).map { it.label() })
+        assertEquals(listOf("Watch Next apps", "Channels"), controller.get().rows().drop(7).map { it.label() })
         assertEquals("Unavailable", controller.get().rows().first().detail())
         assertEquals(listOf(1, 1, 1), listOf(contentListeners.size, settingsListeners.size, appListeners.size))
         assertEquals(0, refreshes)
@@ -293,8 +342,104 @@ class ContentSourcesActivityTest {
         stored.save(external)
         assertEquals("On", activity.rows()[2].value())
         assertTrue(activity.rows().drop(3).take(4).all { it.value() == "Off" })
+        activity.openSources()
         activity.click("Movies", "Watch Next")
         assertEquals(external.copy(disabledWatchNextSources = setOf("com.example.movies")), stored.read())
+    }
+
+    @Test
+    fun `legacy app exclusions show each channel off and enabling one leaves siblings off`() {
+        stored.save(ContentPreferences(disabledChannelSources = setOf(movieChannel.packageName)))
+        val activity = start().get()
+        activity.openSources(channels = true)
+        assertEquals(listOf("Off", "Off", "On"), activity.rows().map { it.value() })
+        activity.click("Picks")
+        assertEquals(listOf("On", "Off", "On"), activity.rows().map { it.value() })
+        assertEquals(setOf(movieChannel.packageName), stored.read().disabledChannelSources)
+        assertEquals(mapOf(movieChannel to true), stored.read().channelOverrides)
+    }
+
+    @Test
+    fun `Right moves a channel with Up and Down while Left exits and order survives recreation`() {
+        val controller = start()
+        val activity = controller.get()
+        activity.openSources(channels = true)
+        assertTrue(activity.list().requestFocusFromTouch())
+        activity.list().setSelection(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        activity.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals("Move", activity.rows().first().value())
+        activity.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        activity.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(listOf("Classics", "Headlines", "Picks"), activity.rows().map { it.label() })
+        assertEquals(listOf(ChannelId(movieChannel.packageName, 2), ChannelId("com.example.news", 1), movieChannel), stored.read().channelOrder)
+        assertEquals("Move", activity.rows().last().value())
+        activity.press(KeyEvent.KEYCODE_DPAD_UP)
+        activity.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(listOf("Classics", "Picks", "Headlines"), activity.rows().map { it.label() })
+        assertFalse(activity.rows().any { it.value() == "Move" })
+        assertTrue(stored.read().channelOverrides.isEmpty())
+        controller.recreate()
+        finishLoad()
+        assertEquals(listOf("Classics", "Picks", "Headlines"), controller.get().rows().map { it.label() })
+    }
+
+    @Test
+    fun `Down then Left then OK before a frame toggles the channel just moved not its neighbor`() {
+        val activity = start().get()
+        activity.openSources(channels = true)
+        assertTrue(activity.list().requestFocusFromTouch())
+        activity.list().setSelection(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        for (key in listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_CENTER)) {
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(mapOf(movieChannel to false), stored.read().channelOverrides)
+        assertEquals(listOf(ChannelId(movieChannel.packageName, 2), movieChannel, ChannelId("com.example.news", 1)), stored.read().channelOrder)
+    }
+
+    @Test
+    fun `only an available submenu loads in a job and stopping drops its late result`() {
+        val controller = start()
+        val activity = controller.get()
+        assertEquals(0, jobs.pending)
+        activity.click("Channels")
+        assertEquals("Loading sources…", activity.rows().single().label())
+        assertEquals(0, provider.reads)
+        assertEquals(1, jobs.pending)
+        jobs.runAll() // its result has not reached main yet
+        controller.pause().stop()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("No published sources", activity.rows().single().label())
+        assertEquals(0, provider.listenerCount)
+        controller.restart().start().resume().visible()
+        finishLoad()
+        assertEquals(3, activity.list().count)
+        controller.pause().stop()
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `a newer catalog notification supersedes an older result and absent access makes no job`() {
+        val activity = start().get()
+        activity.click("Channels")
+        jobs.runAll()
+        provider.catalog = ContentCatalog(channels = listOf(ContentChannel(9, "no.launcher", "Only new", emptyList())))
+        provider.changed()
+        finishLoad()
+        assertEquals(listOf("Only new"), activity.rows().map { it.label() })
+        assertEquals("no.launcher", activity.rows().single().detail())
+        activity.root()
+        access = ContentAccess.PERMISSION_REQUIRED
+        contentListeners.toList().forEach { it() }
+        activity.click("Watch Next apps")
+        assertEquals("No published sources", activity.rows().single().label())
+        assertEquals("Permission needed", activity.rows().single().detail())
+        assertEquals(0, jobs.pending)
+        assertNull(shadowOf(activity).lastRequestedPermission)
     }
 
     @Test
@@ -376,7 +521,6 @@ class ContentSourcesActivityTest {
         tvContent.addListener(homeChanged)
         val controller = start()
         val activity = controller.get()
-        activity.click("Movies", "App channels")
         val before = stored.read()
         activity.click("TV listings")
         val homeNotifications = homeStates.size

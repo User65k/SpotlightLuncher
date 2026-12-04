@@ -1,9 +1,13 @@
 package com.luncher.launcher.content
 
 import android.content.Context
+import com.luncher.domain.content.ChannelId
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentSettings
 import com.luncher.domain.content.WatchNextType
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 /** Main-thread settings, separate from the TV provider: never changes another launcher's rows. */
 class PreferencesContentSettings(context: Context) : ContentSettings {
@@ -20,6 +24,12 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
             channelsEnabled = stored["channels_enabled"] as? Boolean ?: false,
             disabledWatchNextSources = strings(stored["disabled_watch_next_sources"]).orEmpty(),
             disabledChannelSources = strings(stored["disabled_channel_sources"]).orEmpty(),
+            channelOverrides = objects(stored["channel_overrides"]).mapNotNull { item ->
+                val id = item.channel() ?: return@mapNotNull null
+                val enabled = item.opt("enabled") as? Boolean ?: return@mapNotNull null
+                id to enabled
+            }.toMap(),
+            channelOrder = objects(stored["channel_order"]).mapNotNull { it.channel() }.distinct(),
             watchNextTypes = if (types == null) WatchNextType.entries.toSet() else
                 WatchNextType.entries.filterTo(linkedSetOf()) { it.name in types },
         ).also { current = it }
@@ -31,6 +41,8 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
             disabledWatchNextSources = preferences.disabledWatchNextSources.toSet(),
             disabledChannelSources = preferences.disabledChannelSources.toSet(),
             watchNextTypes = preferences.watchNextTypes.toSet(),
+            channelOverrides = preferences.channelOverrides.toMap(),
+            channelOrder = preferences.channelOrder.toList(),
         )
         if (value == read()) return
         current = value
@@ -40,6 +52,10 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
             .putStringSet("disabled_watch_next_sources", value.disabledWatchNextSources)
             .putStringSet("disabled_channel_sources", value.disabledChannelSources)
             .putStringSet("watch_next_types", value.watchNextTypes.mapTo(linkedSetOf()) { it.name })
+            .putString("channel_overrides", JSONArray(value.channelOverrides.map { (id, enabled) ->
+                id.json().put("enabled", enabled)
+            }).toString())
+            .putString("channel_order", JSONArray(value.channelOrder.map { it.json() }).toString())
             .apply()
         listeners.toList().forEach { it() }
     }
@@ -48,4 +64,17 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
     override fun removeListener(listener: () -> Unit) { listeners -= listener }
 
     private fun strings(value: Any?): Set<String>? = (value as? Set<*>)?.filterIsInstance<String>()?.toSet()
+
+    private fun objects(value: Any?): List<JSONObject> = try {
+        val array = JSONArray(value as? String ?: "[]")
+        (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    } catch (_: JSONException) { emptyList() }
+
+    private fun JSONObject.channel(): ChannelId? {
+        val owner = opt("package") as? String ?: return null
+        val id = opt("id") as? Number ?: return null
+        return if (owner.isBlank() || id.toLong() < 0) null else ChannelId(owner, id.toLong())
+    }
+
+    private fun ChannelId.json(): JSONObject = JSONObject().put("package", packageName).put("id", id)
 }

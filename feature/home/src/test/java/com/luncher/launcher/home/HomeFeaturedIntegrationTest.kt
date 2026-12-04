@@ -1,0 +1,421 @@
+package com.luncher.launcher.home
+
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.os.Looper
+import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.FakeAppArrangements
+import com.luncher.domain.apps.FakeInstalledApps
+import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.content.ContentArtwork
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentPreferences
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.ContentSourceImages
+import com.luncher.domain.content.FakeContentArtwork
+import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeContentSourceImages
+import com.luncher.domain.content.FakeTvContent
+import com.luncher.domain.content.MAX_PROGRAMS_PER_ROW
+import com.luncher.domain.content.TvContent
+import com.luncher.domain.content.WatchNextType
+import com.luncher.domain.jobs.JobPriority
+import com.luncher.domain.jobs.ManualJobs
+import com.luncher.launcher.testing.TV_1080P
+import com.luncher.launcher.testing.bounds
+import java.time.Duration
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+/** The real activity owns the header: ports control each catalog, poster and logo delivery. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "en-rUS-$TV_1080P")
+class HomeFeaturedIntegrationTest {
+    private val source = app("movies").launchable.packageName
+    private val otherSource = app("series").launchable.packageName
+    private val featured = program(100, source, WatchNextType.NEW)
+    private val settings = FakeContentSettings()
+    private val content = FakeTvContent(ContentCatalog(watchNext = listOf(featured)))
+    private val jobs = ManualJobs()
+    private val artwork = FakeContentArtwork<Bitmap>()
+    private val sources = FakeContentSourceImages<Bitmap>()
+    private val arrangements = FakeAppArrangements()
+    private val enabled = ContentPreferences(watchNextEnabled = true, channelsEnabled = true)
+    private var duringPoster: ((() -> Boolean) -> Unit)? = null
+    private var duringLogo: ((() -> Boolean) -> Unit)? = null
+    private var controller: ActivityController<HomeActivity>? = null
+    private var stopped = false
+    private val home: HomeActivity get() = checkNotNull(controller).get()
+
+    private fun program(id: Long, owner: String, type: WatchNextType) = ContentProgram(
+        id, owner, "Program $id", "intent:$id", posterUri = "content://posters/$owner/$id", watchNextType = type,
+    )
+
+    @Before
+    fun usePorts() {
+        artwork.images[checkNotNull(featured.posterUri)] = bitmap()
+        sources.images[source] = bitmap()
+        val application = RuntimeEnvironment.getApplication() as HomeTestApplication
+        application.graph = object : TestHomeGraph(application) {
+            override val installedApps = FakeInstalledApps((1..12).map { app("app%02d".format(it)) } + app("movies") + app("series"))
+            override val appArrangements = arrangements
+            override val jobs = this@HomeFeaturedIntegrationTest.jobs
+            override val contentSettings = settings
+            override val tvContent = object : TvContent by content {
+                override fun read(stopped: () -> Boolean): ContentCatalog {
+                    assertTrue("catalog reads must be jobs", jobs.running)
+                    return content.read(stopped)
+                }
+            }
+            override val contentArtwork = object : ContentArtwork<Bitmap> {
+                override fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Bitmap? {
+                    assertTrue("artwork must load in a job", jobs.running)
+                    duringPoster?.invoke(stopped)
+                    // Deliberately return a bitmap even if a running job was cancelled.
+                    return artwork.load(uri, width, height) { false }
+                }
+            }
+            override val contentSourceImages = object : ContentSourceImages<Bitmap> {
+                override fun load(packageName: String, size: Int, stopped: () -> Boolean): Bitmap? {
+                    assertTrue("source logos must load in a job", jobs.running)
+                    duringLogo?.invoke(stopped)
+                    return sources.load(packageName, size) { false }
+                }
+            }
+        }
+    }
+
+    @After
+    fun closeHome() {
+        controller?.let {
+            if (!stopped) it.pause().stop()
+            it.destroy()
+        }
+    }
+
+    private fun bitmap() = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    private fun header() = home.findViewById<FeaturedContentView>(R.id.home_featured)
+    private fun body() = home.findViewById<HomeBody>(R.id.home_body)
+    private fun grid() = home.findViewById<AppTilesView>(R.id.home_apps)
+    private fun rows(): List<ContentRowView> {
+        val column = home.findViewById<LinearLayout>(R.id.home_content_rows)
+        return (0 until column.childCount).map { column.getChildAt(it) as ContentRowView }
+    }
+
+    private fun start() {
+        controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
+        // Leave the content read queued, just as HomeContentTest does at real startup.
+        repeat(jobs.pending) {
+            if (jobs.pendingPriorities().any { it > JobPriority.CONTENT }) assertTrue(jobs.runNext())
+        }
+    }
+
+    private fun stop() {
+        checkNotNull(controller).pause().stop()
+        stopped = true
+    }
+
+    private fun step(priority: Int) {
+        assertEquals(listOf(priority), jobs.pendingPriorities())
+        assertTrue(jobs.runNext())
+        idle()
+    }
+
+    private fun ready() {
+        settings.save(enabled)
+        start()
+        step(JobPriority.CONTENT)
+        step(JobPriority.FEATURED_ARTWORK) // poster, then the source-logo attempt
+        step(JobPriority.FEATURED_ARTWORK)
+        assertEquals(View.VISIBLE, header().visibility)
+        assertEquals(featured, header().program)
+    }
+
+    private fun assertNoHeaderSpace() {
+        assertEquals(View.GONE, header().visibility)
+        assertNull(header().program)
+        assertEquals(0, grid().top)
+        assertEquals(body().height, grid().height)
+        assertEquals(body().height, home.findViewById<View>(R.id.home_content_rows).top)
+    }
+
+    private fun scrollFrame() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        body().computeScroll()
+        grid().computeScroll()
+        ReflectionHelpers.callInstanceMethod<Unit>(body().viewTreeObserver, "dispatchOnScrollChanged")
+        idle()
+    }
+
+    private fun settle() {
+        repeat(3) {
+            scrollFrame()
+            jobs.runAll()
+            idle()
+        }
+    }
+
+    @Test
+    fun `default opt outs leave no featured space or image job at real startup`() {
+        start()
+        assertNoHeaderSpace()
+        assertEquals(0, content.reads)
+        assertEquals(0, content.listenerCount)
+        assertEquals(0, jobs.pending)
+        assertTrue(artwork.requests.isEmpty())
+        assertTrue(sources.requests.isEmpty())
+    }
+
+    @Test
+    fun `startup keeps the full grid until both the poster and source logo result are delivered`() {
+        settings.save(enabled)
+        start()
+        val originalBar = bounds(home.findViewById(R.id.home_top_bar))
+        assertNoHeaderSpace()
+        step(JobPriority.CONTENT)
+        assertNoHeaderSpace()
+        step(JobPriority.FEATURED_ARTWORK)
+        assertEquals(listOf(featured.posterUri), artwork.requests.map { it.uri })
+        assertNoHeaderSpace()
+        assertEquals(listOf(JobPriority.FEATURED_ARTWORK), jobs.pendingPriorities())
+        assertTrue(jobs.runNext())
+        assertTrue("logo loaded but not delivered", sources.requests.isNotEmpty())
+        assertNoHeaderSpace()
+        idle()
+        assertEquals(View.VISIBLE, header().visibility)
+        assertEquals(featured, header().program)
+        val slide = header().getChildAt(header().childCount - 1)
+        val logo = slide.findViewById<ImageView>(R.id.home_featured_logo)
+        assertSame(sources.images[source], (logo.drawable as BitmapDrawable).bitmap)
+        assertEquals(originalBar, bounds(home.findViewById(R.id.home_top_bar)))
+        assertEquals(body().height, header().height + grid().height)
+    }
+
+    @Test
+    fun `a failed published logo still waits for the source logo attempt before revealing the header`() {
+        val branded = featured.copy(logoUri = "content://branding/missing")
+        content.catalog = ContentCatalog(watchNext = listOf(branded))
+        sources.images.clear()
+        settings.save(enabled)
+        start()
+        step(JobPriority.CONTENT)
+        step(JobPriority.FEATURED_ARTWORK)
+        assertNoHeaderSpace()
+        step(JobPriority.FEATURED_ARTWORK)
+        assertEquals(listOf(branded.posterUri, branded.logoUri), artwork.requests.map { it.uri })
+        assertNoHeaderSpace()
+        step(JobPriority.FEATURED_ARTWORK)
+        assertEquals(View.VISIBLE, header().visibility)
+        assertEquals(branded, header().program)
+        assertEquals(1, sources.requests.size)
+        assertNull(header().findViewById<ImageView>(R.id.home_featured_logo).drawable)
+    }
+
+    /** Fill the row cap with another app, leaving NEW eligible only for the decorative header. */
+    private fun keepRowsIndependentOfFeatured() {
+        val continuing = (1L..MAX_PROGRAMS_PER_ROW.toLong()).map {
+            program(it, otherSource, WatchNextType.CONTINUE).copy(lastEngagementTime = 1_000)
+        }
+        content.catalog = ContentCatalog(watchNext = continuing + featured)
+    }
+
+    private fun assertClearsBeforeRead(preferences: ContentPreferences) {
+        val previousRows = rows()
+        assertEquals(1, previousRows.size)
+        assertTrue(previousRows.single().cards.all { it.program.watchNextType == WatchNextType.CONTINUE })
+        val reads = content.reads
+        settings.save(preferences)
+        // No main-looper delivery or provider job: an opt-out must clear synchronously.
+        assertEquals(View.GONE, header().visibility)
+        assertNull(header().program)
+        assertEquals(reads, content.reads)
+        assertSame("unchanged row takes HomeContent's render fast path", previousRows.single(), rows().single())
+        idle()
+        assertNoHeaderSpace()
+        settle()
+        assertNoHeaderSpace()
+    }
+
+    @Test
+    fun `turning off NEW clears the header immediately even when the rendered rows are unchanged`() {
+        keepRowsIndependentOfFeatured()
+        ready()
+        assertClearsBeforeRead(enabled.copy(watchNextTypes = WatchNextType.entries.toSet() - WatchNextType.NEW))
+    }
+
+    @Test
+    fun `disabling the featured source clears immediately even when the rendered rows are unchanged`() {
+        keepRowsIndependentOfFeatured()
+        ready()
+        assertClearsBeforeRead(enabled.copy(disabledWatchNextSources = setOf(source)))
+    }
+
+    @Test
+    fun `hiding the featured app clears its header while preserving other sources content`() {
+        keepRowsIndependentOfFeatured()
+        ready()
+        val row = rows().single().row
+        arrangements.save(AppArrangement(order = null, hidden = listOf(app("movies").launchable)))
+        assertEquals(View.GONE, header().visibility)
+        assertNull(header().program)
+        assertEquals(row, rows().single().row)
+        idle()
+        assertNoHeaderSpace()
+    }
+
+    @Test
+    fun `Watch Next master disable clears the header while app channels remain enabled`() {
+        content.catalog = content.catalog.copy(channels = listOf(ContentChannel(1, otherSource, "Series",
+            listOf(program(200, otherSource, WatchNextType.CONTINUE).copy(watchNextType = null)))))
+        ready()
+        settings.save(enabled.copy(watchNextEnabled = false))
+        assertEquals(View.GONE, header().visibility)
+        assertNull(header().program)
+        assertEquals(1, content.listenerCount)
+        idle()
+        assertNoHeaderSpace()
+        settle()
+        assertEquals(1, rows().size)
+        assertEquals(200L, rows().single().cards.single().program.id)
+        assertNoHeaderSpace()
+        settings.save(ContentPreferences())
+        idle()
+        assertEquals(0, content.listenerCount)
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `onStop discards an already posted poster and requires fresh content on restart`() {
+        settings.save(enabled)
+        start()
+        step(JobPriority.CONTENT)
+        assertTrue(jobs.runNext()) // poster result queued on main, not delivered
+        stop()
+        idle()
+        assertNoHeaderSpace()
+        assertEquals(0, jobs.pending)
+        assertTrue(sources.requests.isEmpty())
+        content.availability = com.luncher.domain.content.ContentAccess.PERMISSION_REQUIRED
+        checkNotNull(controller).restart().start().resume()
+        stopped = false
+        settle()
+        assertNoHeaderSpace()
+        assertEquals("no cached candidates before access is checked", 1, artwork.requests.size)
+    }
+
+    @Test
+    fun `onStop discards an already posted logo and cannot reveal the complete late slide`() {
+        settings.save(enabled)
+        start()
+        step(JobPriority.CONTENT)
+        step(JobPriority.FEATURED_ARTWORK)
+        assertTrue(jobs.runNext()) // logo has posted a complete result
+        stop()
+        idle()
+        assertNoHeaderSpace()
+        assertEquals(0, jobs.pending)
+        assertEquals(0, content.listenerCount)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
+        assertEquals(View.GONE, header().visibility)
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `stopping during a running poster cancels it and ignores its late bitmap`() {
+        settings.save(enabled)
+        start()
+        step(JobPriority.CONTENT)
+        duringPoster = { cancelled ->
+            assertFalse(cancelled())
+            stop()
+            assertTrue(cancelled())
+        }
+        step(JobPriority.FEATURED_ARTWORK)
+        assertNoHeaderSpace()
+        assertTrue(sources.requests.isEmpty())
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `stopping during a running source logo cancels it and ignores its late bitmap`() {
+        settings.save(enabled)
+        start()
+        step(JobPriority.CONTENT)
+        step(JobPriority.FEATURED_ARTWORK)
+        duringLogo = { cancelled ->
+            assertFalse(cancelled())
+            stop()
+            assertTrue(cancelled())
+        }
+        step(JobPriority.FEATURED_ARTWORK)
+        assertNoHeaderSpace()
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `the ready header is decorative and focus goes from grid through rows back to the same tile`() {
+        content.catalog = content.catalog.copy(channels = listOf(ContentChannel(1, otherSource, "Series",
+            listOf(program(200, otherSource, WatchNextType.CONTINUE).copy(watchNextType = null)))))
+        ready()
+        val bar = home.findViewById<View>(R.id.home_top_bar)
+        val originalBar = bounds(bar)
+        val height = minOf((220 * home.resources.displayMetrics.density).toInt(), (body().height * .4f).toInt())
+        assertEquals(height, header().height)
+        assertEquals(0, header().top)
+        assertEquals(header().bottom, grid().top)
+        assertEquals(body().height, grid().bottom)
+        assertEquals(body().height, home.findViewById<View>(R.id.home_content_rows).top)
+        assertFalse(header().hasFocusable())
+        assertFalse(header().isClickable)
+        assertFalse(header().requestFocus())
+        val focusables = ArrayList<View>()
+        header().addFocusables(focusables, View.FOCUS_DOWN)
+        assertTrue(focusables.isEmpty())
+        val gear = home.findViewById<View>(R.id.home_settings)
+        val firstTile = grid().getChildAt(0)
+        firstTile.requestFocus()
+        assertSame(gear, firstTile.focusSearch(View.FOCUS_UP))
+        gear.requestFocus()
+        assertSame(grid(), checkNotNull(gear.focusSearch(View.FOCUS_DOWN)).parent)
+        val lastTile = grid().getChildAt(grid().childCount - 1)
+        lastTile.requestFocus()
+        settle()
+        val first = rows().first().cards.first()
+        assertSame(first, lastTile.focusSearch(View.FOCUS_DOWN))
+        first.requestFocus()
+        settle()
+        assertTrue(body().scrollY > 0)
+        val second = rows()[1].cards.first()
+        assertSame(second, first.focusSearch(View.FOCUS_DOWN))
+        second.requestFocus()
+        settle()
+        assertSame(first, second.focusSearch(View.FOCUS_UP))
+        first.requestFocus()
+        assertSame(lastTile, first.focusSearch(View.FOCUS_UP))
+        checkNotNull(first.focusSearch(View.FOCUS_UP)).requestFocus()
+        settle()
+        assertSame(lastTile, home.window.decorView.findFocus())
+        assertEquals(0, body().scrollY)
+        assertEquals(originalBar, bounds(bar))
+        assertEquals(View.VISIBLE, header().visibility)
+    }
+}

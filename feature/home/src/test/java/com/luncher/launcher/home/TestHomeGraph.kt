@@ -32,6 +32,8 @@ import com.luncher.domain.clock.FakeClock
 import com.luncher.domain.content.ContentArtwork
 import com.luncher.domain.content.ContentLauncher
 import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.ContentSourceImages
+import com.luncher.domain.content.FakeContentSourceImages
 import com.luncher.domain.content.TvContent
 import com.luncher.domain.content.FakeContentArtwork
 import com.luncher.domain.content.FakeContentLauncher
@@ -96,6 +98,7 @@ open class TestHomeGraph(context: Context) : HomeGraph {
     override val contentSettings: ContentSettings = FakeContentSettings()
     override val tvContent: TvContent = FakeTvContent()
     override val contentArtwork: ContentArtwork<Bitmap> = FakeContentArtwork<Bitmap>()
+    override val contentSourceImages: ContentSourceImages<Bitmap> = FakeContentSourceImages<Bitmap>()
     override val contentLauncher: ContentLauncher = FakeContentLauncher()
 
     /** How [wallpaper] draws a picture; the screenshots give the real drawing. */

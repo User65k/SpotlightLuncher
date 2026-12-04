@@ -11,6 +11,14 @@
     <string name="settings_content_watch_next">المشاهدة التالية</string>
     <string name="settings_content_channels">قنوات التطبيقات</string>
     <string name="settings_content_show">على الشاشة الرئيسية</string>
+    <string name="settings_content_watch_next_sources">تطبيقات المشاهدة</string>
+    <string name="settings_content_channel_rows">القنوات</string>
+    <string name="settings_content_sources">المصادر المنشورة</string>
+    <string name="settings_content_move">نقل</string>
+    <string name="settings_content_channels_hint">موافق: تشغيل/إيقاف · يمين: نقل</string>
+    <string name="settings_content_moving_hint">أعلى/أسفل: نقل · يسار/رجوع: تم</string>
+    <string name="settings_content_loading">جارٍ تحميل المصادر…</string>
+    <string name="settings_content_no_sources">لا توجد مصادر منشورة</string>
     <string name="settings_content_continue">متابعة المشاهدة</string>
     <string name="settings_content_next">الحلقة التالية</string>
     <string name="settings_content_new">محتوى جديد</string>

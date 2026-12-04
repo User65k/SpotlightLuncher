@@ -13,6 +13,7 @@ import com.luncher.domain.clock.Clock
 import com.luncher.domain.content.ContentArtwork
 import com.luncher.domain.content.ContentLauncher
 import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.ContentSourceImages
 import com.luncher.domain.content.TvContent
 import com.luncher.domain.jobs.Jobs
 import com.luncher.domain.wallpaper.Wallpaper
@@ -45,6 +46,7 @@ interface HomeGraph {
     val contentSettings: ContentSettings
     val tvContent: TvContent
     val contentArtwork: ContentArtwork<Bitmap>
+    val contentSourceImages: ContentSourceImages<Bitmap>
     val contentLauncher: ContentLauncher
     val jobs: Jobs
 

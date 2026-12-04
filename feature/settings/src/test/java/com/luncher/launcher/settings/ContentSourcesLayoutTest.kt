@@ -1,5 +1,7 @@
 package com.luncher.launcher.settings
 
+import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ListView
@@ -8,6 +10,8 @@ import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentAccess
 import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.content.TvContent
@@ -68,7 +72,14 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
             })
             override val tvContent = object : TvContent by FakeTvContent() {
                 override fun access() = access
-                override fun read(stopped: () -> Boolean): ContentCatalog = error("No catalog work in settings")
+                override fun read(stopped: () -> Boolean) = ContentCatalog(
+                    watchNext = (1L..20).map { ContentProgram(it, "com.example.app%02d".format(it), "Film", "app://film") },
+                    channels = (1L..20).map { ContentChannel(it, "com.example.app%02d".format(it), when (it % 3) {
+                        0L -> "电影"
+                        1L -> "Picks $it"
+                        else -> "أفلام"
+                    }, emptyList()) },
+                )
             }
         }
     }
@@ -103,10 +114,13 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
     }
 
     private fun assertFittedRows(list: ListView) {
+        assertTrue("list shows rows on $screen", list.childCount > 0)
+        // A list that fits every row keeps natural heights (rowHeight == 0).
+        val expectedHeight = (list as LookAheadListView).rowHeight.takeIf { it > 0 } ?: list.getChildAt(0).height
         for (i in 0 until list.childCount) {
             val row = list.getChildAt(i)
             assertRowFits(row)
-            assertEquals("fitted row height on $screen", (list as LookAheadListView).rowHeight, row.height)
+            assertEquals("uniform row height on $screen", expectedHeight, row.height)
         }
     }
 
@@ -126,7 +140,8 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
         assertTrue("list has room on $screen", list.height > list.paddingTop + list.paddingBottom)
         assertEquals(panel.height - panel.paddingBottom, (list.parent as View).bottom)
         assertApart(screen, "hint and list", bounds(activity.findViewById(R.id.settings_content_hint)), bounds(list.parent as View))
-        assertTrue("sources can scroll on $screen", list.canScrollVertically(1))
+        assertTrue("root entries are all visible or can scroll on $screen",
+            list.childCount == list.count || list.canScrollVertically(1))
         // Check the fitted rows too: measuring a row alone cannot catch content taller than the
         // height the whole-row list gives it on a short screen.
         assertFittedRows(list)
@@ -163,6 +178,48 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
             list.setSelection(position)
             activity.layOutSheet()
             assertFittedRows(list)
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `publisher submenus and reorder hints leave fitted whole rows in every language`() {
+        access = ContentAccess.AVAILABLE
+        val controller = start()
+        val activity = controller.get()
+        val graph = (RuntimeEnvironment.getApplication() as SettingsTestApplication).graph as TestSettingsGraph
+        val list = activity.list()
+        for (folder in listOf(R.string.settings_content_watch_next_sources, R.string.settings_content_channel_rows)) {
+            val position = (0 until list.count).first {
+                list.adapter.getView(it, null, list).findViewById<TextView>(R.id.settings_content_label).text == activity.getString(folder)
+            }
+            list.performItemClick(list.adapter.getView(position, null, list), position, position.toLong())
+            graph.jobs.runAll()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.layOutSheet()
+            assertWhole(screen, activity.findViewById(R.id.settings_content_title))
+            assertWhole(screen, activity.findViewById(R.id.settings_content_hint))
+            assertEquals(20, list.count)
+            assertTrue("published sources can scroll on $screen", list.canScrollVertically(1))
+            assertFittedRows(list)
+            assertTrue(list.requestFocusFromTouch())
+            list.setSelection(0)
+            activity.layOutSheet()
+            if (folder == R.string.settings_content_channel_rows) {
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+                activity.layOutSheet()
+                assertWhole(screen, activity.findViewById(R.id.settings_content_hint))
+                assertFittedRows(list)
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT))
+            }
+            list.setSelection(list.count - 1)
+            activity.layOutSheet()
+            assertFittedRows(list)
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT))
+            activity.layOutSheet()
         }
         controller.pause().stop().destroy()
     }

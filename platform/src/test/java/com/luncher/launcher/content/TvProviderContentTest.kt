@@ -15,6 +15,7 @@ import com.luncher.domain.content.WatchNextType
 import com.luncher.launcher.outside.OutsideCalls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -84,6 +85,78 @@ class TvProviderContentTest {
         assertEquals(20, channel.programs.single().weight)
         assertEquals(listOf("watch_next_program", "channel", "preview_program"), provider.queries.toList())
         assertTrue(provider.onlyOutsideThreads)
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `reads standard optional metadata for watch next and preview programs preferring the short description`() {
+        val metadata = arrayOf<Pair<String, Any?>>(
+            "logo_uri" to "content://logos/movies", "short_description" to "A new adventure",
+            "long_description" to "The longer description", "episode_title" to "The beginning",
+            "season_display_number" to "Specials", "episode_display_number" to "Pilot",
+            "release_date" to "2026-11-18", "duration_millis" to 90_000L,
+        )
+        provider.data["watch_next_program"] = listOf(program(1, *metadata))
+        provider.data["channel"] = listOf(mapOf(
+            "_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1,
+        ))
+        provider.data["preview_program"] = listOf(program(2, *metadata))
+        val catalog = contentJob { adapter.read { false } }
+        val programs = catalog.watchNext + catalog.channels.single().programs
+        assertEquals(2, programs.size)
+        for (program in programs) {
+            assertEquals("content://logos/movies", program.logoUri)
+            assertEquals("A new adventure", program.description)
+            assertEquals("The beginning", program.episodeTitle)
+            assertEquals("Specials", program.seasonNumber)
+            assertEquals("Pilot", program.episodeNumber)
+            assertEquals("2026-11-18", program.releaseDate)
+            assertEquals(90_000L, program.durationMillis)
+        }
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `description falls back to long when short is missing null blank or too long`() {
+        provider.data["watch_next_program"] = listOf(
+            program(1, "long_description" to "First"),
+            program(2, "short_description" to null, "long_description" to "Second"),
+            program(3, "short_description" to " \n", "long_description" to "Third"),
+            program(4, "short_description" to "s".repeat(8_193), "long_description" to "Fourth"),
+            program(5, "short_description" to "s".repeat(8_192), "long_description" to "Unused"),
+        )
+        assertEquals(listOf("First", "Second", "Third", "Fourth", "s".repeat(8_192)),
+            contentJob { adapter.read { false } }.watchNext.map { it.description })
+    }
+
+    @Test
+    fun `blank or oversized optional metadata is absent without discarding its program`() {
+        provider.data["watch_next_program"] = listOf(program(1,
+            "logo_uri" to "u".repeat(8_193), "short_description" to " ", "long_description" to "d".repeat(8_193),
+            "episode_title" to "\t", "season_display_number" to "s".repeat(8_193),
+            "episode_display_number" to "", "release_date" to "r".repeat(8_193),
+        ))
+        val program = contentJob { adapter.read { false } }.watchNext.single()
+        assertNull(program.logoUri)
+        assertNull(program.description)
+        assertNull(program.episodeTitle)
+        assertNull(program.seasonNumber)
+        assertNull(program.episodeNumber)
+        assertNull(program.releaseDate)
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `missing optional metadata columns keep programs readable with null metadata`() {
+        provider.columns = arrayOf("_id", "package_name", "title", "intent_uri", "searchable", "browsable", "watch_next_type")
+        provider.data["watch_next_program"] = listOf(program())
+        val program = contentJob { adapter.read { false } }.watchNext.single()
+        assertNull(program.logoUri)
+        assertNull(program.description)
+        assertNull(program.episodeTitle)
+        assertNull(program.seasonNumber)
+        assertNull(program.episodeNumber)
+        assertNull(program.releaseDate)
         assertEquals(ContentAccess.AVAILABLE, adapter.access())
     }
 
@@ -483,6 +556,10 @@ class TvProviderContentTest {
             TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI, TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI,
             TvContract.PreviewPrograms.COLUMN_SEARCHABLE, TvContract.PreviewPrograms.COLUMN_BROWSABLE,
             TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS,
+            TvContract.PreviewPrograms.COLUMN_LOGO_URI, TvContract.PreviewPrograms.COLUMN_SHORT_DESCRIPTION,
+            TvContract.PreviewPrograms.COLUMN_LONG_DESCRIPTION, TvContract.PreviewPrograms.COLUMN_EPISODE_TITLE,
+            TvContract.PreviewPrograms.COLUMN_SEASON_DISPLAY_NUMBER, TvContract.PreviewPrograms.COLUMN_EPISODE_DISPLAY_NUMBER,
+            TvContract.PreviewPrograms.COLUMN_RELEASE_DATE,
         )
         val CHANNEL_COLUMNS = setOf(
             TvContract.Channels._ID, TvContract.Channels.COLUMN_PACKAGE_NAME, TvContract.Channels.COLUMN_DISPLAY_NAME,

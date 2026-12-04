@@ -40,7 +40,7 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <com.luncher.launcher.ui.LookAheadListView
+        <com.luncher.launcher.settings.ContentSourcesList
             android:id="@+id/settings_content_rows"
             android:layout_width="match_parent"
             android:layout_height="match_parent"

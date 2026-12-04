@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One height for every row: two title lines and a context line. Installed app names alone may
-     end in an ellipsis. The chip is the toggle's On/Off, or the access row's Allow/Retry action. -->
+<!-- One height for every row: two title lines and a context line. Published channel and app
+     names may end in an ellipsis. The chip shows a toggle, access action, folder or held row. -->
 <com.luncher.launcher.ui.ListEntry xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -35,6 +35,7 @@
             android:layout_height="wrap_content"
             android:duplicateParentState="true"
             android:singleLine="true"
+            android:ellipsize="end"
             android:textSize="@dimen/text_supporting"
             app:colorRole="onSurfaceVariant" />
     </LinearLayout>

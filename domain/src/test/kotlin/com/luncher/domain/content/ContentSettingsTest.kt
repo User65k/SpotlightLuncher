@@ -99,6 +99,44 @@ class ContentSettingsTest {
     }
 
     @Test
+    fun `individual channels override a legacy app exclusion without enabling siblings or new channels`() {
+        val first = ContentChannel(1, "tv.movies", "First", listOf(program(1)))
+        val second = first.copy(id = 2, title = "Second")
+        val third = first.copy(id = 3, title = "New")
+        val other = first.copy(packageName = "tv.series", programs = listOf(program(1, "tv.series")))
+        val catalog = ContentCatalog(channels = listOf(first, second, third, other))
+        val legacy = ContentPreferences(channelsEnabled = true, disabledChannelSources = setOf("tv.movies"))
+        assertEquals(listOf("channel:tv.series:1"), rows(catalog, legacy).map { it.id })
+        val enabled = legacy.toggledChannel(first.identity)
+        assertEquals(setOf("tv.movies"), enabled.disabledChannelSources)
+        assertEquals(listOf("channel:tv.movies:1", "channel:tv.series:1"), rows(catalog, enabled).map { it.id })
+        assertFalse(enabled.channelEnabled(second.identity))
+        assertFalse(enabled.channelEnabled(third.identity))
+        assertTrue(enabled.channelEnabled(other.identity))
+        assertFalse(enabled.toggledChannel(first.identity).channelEnabled(first.identity))
+    }
+
+    @Test
+    fun `saved channel order applies before row limits and never moves Watch Next`() {
+        val channels = (1L..20).map { ContentChannel(it, "tv.movies", "Films", listOf(program(it))) }
+        val preferences = ContentPreferences(true, true, channelOrder = listOf(channels.last().identity, channels.first().identity))
+        val result = rows(ContentCatalog(listOf(program(1)), channels.reversed()), preferences)
+        assertEquals(listOf("watch_next", "channel:tv.movies:20", "channel:tv.movies:1", "channel:tv.movies:2"), result.take(4).map { it.id })
+        assertEquals(MAX_CONTENT_ROWS, result.size)
+    }
+
+    @Test
+    fun `channel order and choices are scoped to owner and duplicate channels make one row`() {
+        val one = ContentChannel(1, "tv.movies", "Movies", listOf(program(1)))
+        val two = one.copy(packageName = "tv.series", programs = listOf(program(1, "tv.series")))
+        val catalog = ContentCatalog(channels = listOf(one, two, one))
+        val preferences = ContentPreferences(channelsEnabled = true, channelOrder = listOf(two.identity),
+            channelOverrides = mapOf(one.identity to false))
+        assertEquals(listOf("channel:tv.series:1"), rows(catalog, preferences).map { it.id })
+        assertEquals(listOf(two, one), orderedChannels(catalog.channels, preferences.channelOrder, sources))
+    }
+
+    @Test
     fun `channel ids include the owner and missing source names use the package`() {
         val one = ContentChannel(1, "tv.movies", "Films", listOf(program(1)))
         val two = ContentChannel(1, "unknown.app", "Films", listOf(program(1, "unknown.app")))

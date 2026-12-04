@@ -24,6 +24,9 @@ fun interface Cancellable {
 /** The priority of each kind of job, higher first: all of them here, so their order shows at a glance. */
 object JobPriority {
 
+    /** Decorative slideshow artwork and source logos: never ahead of visible cards or startup work. */
+    const val FEATURED_ARTWORK = -1
+
     /** Writing the tiles' images for the next start: after anything a screen waits for. */
     const val BANNER_CACHE = 0
 

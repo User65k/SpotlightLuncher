@@ -24,7 +24,9 @@ feature/home/
     │   │   ├── TopBarView.kt     the top bar: the clock and the settings entry where the appearance puts them
     │   │   ├── ClockView.kt      the top bar's time and date, following the Clock port
     │   │   ├── OutlinedTextView.kt  a text on the wallpaper, with :ui's WallpaperOutline around it
-    │   │   ├── HomeBody.kt      keeps the grid's viewport height; scrolls to optional content below it
+    │   │   ├── HomeBody.kt      shares the first viewport between a ready header and grid; scrolls to optional content below it
+    │   │   ├── HomeFeatured.kt  cancellable decorative poster/logo jobs and slideshow rotation
+    │   │   ├── FeaturedContentView.kt  complete slides, captions and wallpaper-revealing artwork feathers
     │   │   ├── HomeContent.kt   follows content opt-ins and provider changes; cancellable reads and visible artwork
     │   │   ├── ContentRowView.kt  horizontal published-content cards, their focus and bounded artwork
     │   │   ├── AppTilesView.kt   places the tiles where the domain's TileLayout says; scrolls
@@ -411,9 +413,10 @@ Up out of the tiles, where the gear is the one thing above.
 ### Optional content rows
 
 The app grid stays the app grid: no app rows, no change to its tiles, alignment, menus, stored
-order or move mode. `HomeBody` gives it exactly the viewport height below the fixed top bar, as
-without content, and the grid keeps its own scrolling when it has more apps. Published content
-follows this whole section. Down from the grid's bottom row reaches the first content card; Up
+order or move mode. `HomeBody` gives it the viewport below the fixed top bar, less a ready
+featured header where one exists; the grid keeps its own scrolling when it has more apps.
+With no ready header it has exactly the original viewport height. Published content follows
+this whole section, always starting at the body's original height. Down from the grid's bottom row reaches the first content card; Up
 from that row returns to the tile it left, or a remaining tile if that app was removed. Without
 apps, Down from the settings gear reaches the first content card, and Up returns to the gear.
 With apps, Down from the gear stays in the grid, even when scrolling has put a content card
@@ -433,11 +436,14 @@ new event drops the old request, and stopping home cancels queued work and preve
 from reaching its views.
 
 `contentRows` in `:domain` supplies the order, filters and bounds, including the per-source
-controls and Watch Next types. The screen passes source names and excludes Luncher and packages
+controls, individual channel choices and ordering, and Watch Next types. The screen passes source names and excludes Luncher and packages
 whose launchable activities are all hidden. It renders only the domain's bounded rows and cards.
 A card's title and source label use the same outlined text as the top bar. OK calls
 `ContentLauncher.open` with the published program; a refused action shows a translated toast.
-Home neither parses nor starts a program's launch intent itself.
+Home neither parses nor starts a program's launch intent itself. When a Watch Next program
+provides a positive duration, a small accent-colored progress bar overlays the bottom of its
+poster. Its published playback position is clamped to that duration; unknown durations and
+channel cards have no bar. The overlay changes neither the card's size nor its focus behavior.
 
 Each `ContentRowView` scrolls horizontally, keeping Left and Right inside that row, including at
 its ends. Up and Down move between rows. The body scrolls to show the row, leaving room for the
@@ -462,7 +468,9 @@ into view; visible cards reuse their source image and image drawable as the body
 cards cancel their requests and release their bitmaps; home stopping does that for every card
 and clears the shared placeholders. Only metadata and focus survive a return.
 
-`HomeContentTest` checks synchronous and posted initial refresh notifications, cache-port separation,
+`ContentCardViewTest` checks playback fractions, invalid times, unknown duration, and the
+progress overlay's placement without changing card geometry. `HomeContentTest` checks synchronous
+and posted initial refresh notifications, cache-port separation,
 jobs, lifecycle cancellation (queued, running and
 already-posted results), filters, focus handoffs and restoration, already-scrolled row coordinates,
 move mode, launching, artwork fallback and visible images reused while scrolling. `HomeContentLayoutTest`
@@ -470,12 +478,51 @@ checks the grid stays unchanged and focused cards stay visible on every supporte
 language, on API 33 and 36. Existing screenshots use the default, disabled opt-ins.
 
 For real-key integration tests in `:app`, the stable IDs are `home_body`, `home_apps`,
-`home_content_rows`, `home_content_heading`, `home_content_card`, `home_content_artwork` and
-`home_content_title`. A row's tag is its domain ID (`watch_next` or
+`home_content_rows`, `home_content_heading`, `home_content_card`, `home_content_artwork`,
+`home_content_progress` and `home_content_title`. A row's tag is its domain ID (`watch_next` or
 `channel:<package>:<channel-id>`); a card's tag is `<package>:<program-id>`. IDs within rows repeat,
 so scope a card matcher to its row. Exercise Down through the full grid, Down into content, both
 horizontal edges, Up back to the same grid tile, OK, settings toggles while home is started, and
 Home/return during a queued or running artwork load.
+
+### Featured new releases
+
+`featuredPrograms` in `:domain` selects up to ten NEW Watch Next entries, independently of the
+row's card limit, using the same master/type/source opt-ins and hidden-package exclusions.
+`HomeContent` passes candidates to `HomeFeatured` before its unchanged-row fast path, so a
+filtered poster disappears immediately even when the ordinary rows do not change. No second
+provider read or observer is needed.
+
+The header is decorative, never a focus stop: use the Watch Next cards to open a program.
+`FeaturedContentView` stays `GONE`, reserving no space, until a poster and the branding attempts
+have completed. The poster falls back to a thumbnail, and a published logo to the source app's
+logo or icon through `ContentSourceImages`; a missing logo leaves the source name. All images
+load in separate `LatestRequest` jobs at `JobPriority.FEATURED_ARTWORK`, below visible cards and
+startup work. Artwork requests preserve their ratio within 1280×720 and one million pixels;
+source logos are bounded to 512×512. No view starts a worker or performs package lookups.
+
+Complete poster/logo/caption slides crossfade over 600 ms, rotating every eight seconds when
+more than one candidate remains usable. Optional episode, season, release date, duration and
+description come from the provider. Short headers omit secondary lines rather than clipping
+text. Independent left and bottom alpha masks reveal the actual wallpaper; no solid backdrop
+is substituted. Drawing reuses the masks, crop and paints. Clearing drops image references
+without recycling bitmaps shared with another consumer.
+
+A ready header takes at most 220 dp or 40% of the body viewport, with the grid using the rest.
+Both scroll away together, so content rows still use the full body viewport. A `GONE` header
+is explicitly premeasured against the whole body, not its previous measured height, to know
+which artwork size to request without reserving loading space. Rotation and loads pause
+when the body scrolls away from the top; a ready header keeps its space meanwhile. Changes
+to candidates or geometry cancel stale work, and stopping home cancels loads, posted results
+and rotation and clears both halves of a fade. A fresh access-checked candidate list is needed
+on return before loading can resume. Failed images are tried only once per input/size/session.
+
+`HomeFeaturedTest` covers background jobs, fallbacks, bounded retries, rotation and cancellation;
+`HomeFeaturedIntegrationTest` checks actual activity startup, filter changes even with unchanged
+rows, lifecycle and grid/content focus. `HomeFeaturedLayoutTest` checks the shared viewport and
+caption bounds on every supported TV and language at API 33 and 36. `FeaturedContentViewTest`
+checks transparent feather pixels, crossfade timing and optional metadata; its screenshots use
+synthetic media and a colored wallpaper to expose an opaque fade.
 
 ## A tile's menu
 

@@ -18,6 +18,12 @@ data class ContentProgram(
     val weight: Int = 0,
     val playbackPositionMillis: Long = 0,
     val durationMillis: Long = 0,
+    val logoUri: String? = null,
+    val description: String? = null,
+    val episodeTitle: String? = null,
+    val seasonNumber: String? = null,
+    val episodeNumber: String? = null,
+    val releaseDate: String? = null,
 )
 
 data class ContentChannel(
@@ -51,6 +57,11 @@ interface TvContent {
 /** Decodes one untrusted local or remote artwork URI at display size, in a cancellable job. */
 interface ContentArtwork<Image> {
     fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Image?
+}
+
+/** Loads a publisher's application logo, or its icon, fitted within a square of the requested size in a cancellable job. */
+interface ContentSourceImages<Image> {
+    fun load(packageName: String, size: Int, stopped: () -> Boolean): Image?
 }
 
 /** Opens a card only in the publishing app, without forwarding URI grants or arbitrary tasks. */

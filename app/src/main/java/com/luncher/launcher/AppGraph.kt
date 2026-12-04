@@ -17,6 +17,7 @@ import com.luncher.domain.clock.Clock
 import com.luncher.domain.content.ContentArtwork
 import com.luncher.domain.content.ContentLauncher
 import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.ContentSourceImages
 import com.luncher.domain.content.TvContent
 import com.luncher.domain.jobs.Jobs
 import com.luncher.domain.pictures.FolderPictures
@@ -37,6 +38,7 @@ import com.luncher.launcher.apps.PreferencesAppCustomizations
 import com.luncher.launcher.clock.AndroidClock
 import com.luncher.launcher.content.AndroidContentLauncher
 import com.luncher.launcher.content.PreferencesContentSettings
+import com.luncher.launcher.content.PackageManagerContentSourceImages
 import com.luncher.launcher.content.TvProviderContent
 import com.luncher.launcher.content.UriContentArtwork
 import com.luncher.launcher.home.HomeGraph
@@ -107,6 +109,8 @@ open class AppGraph(context: Context) : HomeGraph, SettingsGraph {
     override val tvContent: TvContent by lazy { TvProviderContent(appContext, outsideCalls) }
 
     override val contentArtwork: ContentArtwork<Bitmap> by lazy { UriContentArtwork(appContext, outsideCalls) }
+
+    override val contentSourceImages: ContentSourceImages<Bitmap> by lazy { PackageManagerContentSourceImages(appContext) }
 
     override val contentLauncher: ContentLauncher by lazy { AndroidContentLauncher(appContext) }
 

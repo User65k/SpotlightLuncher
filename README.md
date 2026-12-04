@@ -45,7 +45,8 @@
 **This Fork**
 
 - [x] Optional Watch Next with source-app and content-type filters (Android 8.0+)
-- [x] App content channels with independent per-app toggles (Android 8.0+)
+- [x] App content channels with individual channel toggles and custom ordering (Android 8.0+)
+- [x] A background-loaded slideshow of new Watch Next releases, with app branding and details
 
 **On the way**
 
@@ -70,9 +71,19 @@ Have an idea? Suggest it in the [issues](https://github.com/CVasilakis/luncher/i
 ## Watch Next and app channels
 
 The existing app grid stays in place. In **Settings → TV content**, allow access to TV listings,
-then enable Watch Next, app channels, or both. Each has independent source-app toggles; Watch
-Next also has Continue watching, Next episode, New, and Watchlist filters. Both features are off
-by default, and require Android 8.0 or newer with a compatible TV listings provider.
+then enable Watch Next, app channels, or both. Open **Watch Next apps** to choose among apps
+that publish Watch Next content, or **Channels** to turn individual published channels on or off.
+In Channels, press **Right** on a channel, then **Up/Down** to reorder it; **Left**, **OK** or
+**Back** ends moving. These choices affect only Luncher. Watch Next also has Continue watching,
+Next episode, New, and Watchlist filters, and shows playback progress when the app provides a
+duration. Both features are off by default, and require Android 8.0 or newer with a compatible
+TV listings provider.
+
+With Watch Next's **New** filter enabled, new releases also appear in a slideshow above the app
+grid, with the publishing app's logo and available details. Artwork fades into your wallpaper
+at the left and bottom. Nothing is shown or reserved while the first poster and branding load
+in the background. The slideshow respects the same source filters and hidden apps; its header
+scrolls away as you move down to the content rows.
 
 Only content the source apps publish and make readable can appear. This is not access to a
 streaming service's whole catalog, and some apps publish nothing a third-party launcher can read.

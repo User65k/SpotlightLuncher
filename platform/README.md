@@ -34,8 +34,9 @@ platform/
     │   │   │   └── AndroidClock.kt                  Clock on the system time, settings and time broadcasts
     │   │   ├── content/
     │   │   │   ├── TvProviderContent.kt             TvContent: searchable, browsable Watch Next and preview listings, read only in a cancellable job
-    │   │   │   ├── PreferencesContentSettings.kt    ContentSettings: separate opt-ins, source filters and Watch Next types
+    │   │   │   ├── PreferencesContentSettings.kt    ContentSettings: separate opt-ins, Watch Next filters, channel choices and row order
     │   │   │   ├── UriContentArtwork.kt             ContentArtwork<Bitmap>: one bounded local or remote image per job, with a bounded memory cache
+    │   │   │   ├── PackageManagerContentSourceImages.kt ContentSourceImages<Bitmap>: a publishing app's logo or icon fitted to a bounded square in a job
     │   │   │   └── AndroidContentLauncher.kt        ContentLauncher: a fresh VIEW intent restricted to the publishing package
     │   │   ├── images/
     │   │   │   └── PixelFiles.kt                    the image caches', the kept wallpaper's and the prepared tiles' file format: a header, then the pixels of one image or a few, compressed
@@ -147,8 +148,9 @@ through `outside/`, and its job never waits on that app for good
 
 The public adapters are in `com.luncher.launcher.content`. `AppGraph` creates
 `TvProviderContent(context, outsideCalls)`, `PreferencesContentSettings(context)`,
-`UriContentArtwork(context, outsideCalls)` and `AndroidContentLauncher(context)`. Both adapters
-that wait take the same process-wide `OutsideCalls` as the picture library. Their ports and
+`UriContentArtwork(context, outsideCalls)`, `PackageManagerContentSourceImages(context)` and
+`AndroidContentLauncher(context)`. The listings and URI-artwork adapters take the same
+process-wide `OutsideCalls` as the picture library. Their ports and
 models are in `:domain`'s `content/`; consumers submit reads and one artwork load at a time through
 `Jobs`, with their request's cancellation predicate. Construction starts no work. Neither feed is
 enabled by default, and these adapters create no service and write nothing to the TV provider.
@@ -172,7 +174,11 @@ at most 200 Watch Next cards, 60 channels, 40 programs per channel and 600 previ
 all. Domain rules decide which of those to show and their order. The projections use the
 standard API 26 [TvContract columns](https://android.googlesource.com/platform/frameworks/base/+/android-8.0.0_r1/media/java/android/media/tv/TvContract.java),
 including program `browsable`, playback position, duration, Watch Next type and engagement time,
-and preview channel id and weight. AOSP's [provider projection maps](https://android.googlesource.com/platform/packages/providers/TvProvider/+/refs/heads/main/src/com/android/providers/tv/TvProvider.java)
+and preview channel id and weight. Optional program metadata uses `logo_uri`, `short_description`
+(falling back to `long_description`), `episode_title`, `season_display_number`,
+`episode_display_number` and `release_date`. Missing, blank or oversized optional strings become
+null without losing the program; every text value is bounded to 8,192 characters. Season and
+episode labels and release dates are kept as published, not parsed as numbers or dates. AOSP's [provider projection maps](https://android.googlesource.com/platform/packages/providers/TvProvider/+/refs/heads/main/src/com/android/providers/tv/TvProvider.java)
 expose them to ordinary readers. `browsable` requires system privilege to **write**, not to read
 on a visible row. No private schema-discovery call or system-only write API is used; an OEM's
 missing/null required field is still treated as unusable, never as permission to show a row.
@@ -203,8 +209,14 @@ provider.
 It keeps booleans and sets in the private `content` preferences file: `watch_next_enabled`,
 `channels_enabled`, `disabled_watch_next_sources`, `disabled_channel_sources`, and
 `watch_next_types` (enum names, not ordinals). Missing or incorrectly typed values use that
-field's default; unknown type names are ignored, and an empty type set stays empty. Saves copy
-the input sets, use `apply`, and notify each listener once only if the typed value changed.
+field's default; unknown type names are ignored, and an empty type set stays empty.
+`channel_overrides` and `channel_order` are JSON arrays of objects containing `package` and `id`,
+with `enabled` on an override. Invalid entries are skipped independently; a corrupt array uses
+that field's default. Package and channel id stay separate, so publishers sharing an id cannot
+share a choice. The legacy `disabled_channel_sources` is retained across saves, with individual
+choices taking precedence in the domain rather than eagerly migrating an incomplete catalog.
+Saves copy the input collections, use `apply`, and notify each listener once only if the typed
+value changed.
 
 `AndroidContentLauncher` parses a card's untrusted intent URI, then rebuilds an `ACTION_VIEW`
 intent confined to its publisher. A supplied package or component pointing outside that owner,
@@ -251,6 +263,16 @@ into an ARGB_8888 bitmap at the requested display size, preserving aspect ratio 
 bars; the intermediate bitmap is recycled. Invalid sources and failures return null. These
 listings' small images do not use the picture library's file-based orientation or working-copy
 pipeline, and leave no files to accumulate.
+
+`PackageManagerContentSourceImages` loads the publishing application's logo, falling back to
+its icon if the logo is missing or broken. It does not use a launcher's activity banner or the
+user's home-tile customizations. Call `load(packageName, size, stopped)` in a consumer job: main
+thread calls, invalid packages and sizes outside 1–512 px return null. The result is a square
+ARGB_8888 bitmap at the requested size with the drawable centered, aspect ratio preserved and
+unused space transparent. PackageManager owns resource loading; its shared drawable pixels are
+never recycled. Only the adapter's output is recycled on a failed or cancelled draw. Missing or
+inaccessible apps and resource failures return null if neither image can be drawn. Construction
+starts no work; there is no private thread, network request, cache or file.
 
 ## Pictures
 

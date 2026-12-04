@@ -25,4 +25,7 @@
     <string name="home_content_watch_next">接下来观看</string>
     <string name="home_content_description">\u2068<xliff:g id="title" example="第2集">%1$s</xliff:g>\u2069 · \u2068<xliff:g id="source" example="电影">%2$s</xliff:g>\u2069</string>
     <string name="home_content_unavailable">无法打开此内容</string>
+    <string name="home_featured_season">第 \u2068<xliff:g id="season" example="2">%1$s</xliff:g>\u2069 季</string>
+    <string name="home_featured_episode">第 \u2068<xliff:g id="episode" example="3">%1$s</xliff:g>\u2069 集</string>
+    <string name="home_featured_duration"><xliff:g id="minutes" example="45">%1$d</xliff:g> 分钟</string>
 </resources>

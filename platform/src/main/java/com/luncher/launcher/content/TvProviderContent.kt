@@ -227,6 +227,8 @@ class TvProviderContent internal constructor(
             if (index < 0 || cursor.isNull(index)) null else cursor.getString(index)?.takeIf { it.length <= MAX_TEXT }
         } catch (_: RuntimeException) { null }
 
+        private fun optionalText(column: String): String? = text(column)?.takeIf { it.isNotBlank() }
+
         // getLong silently turns a malformed string into 0 on some cursors. Parse strictly.
         fun number(column: String): Long? = text(column)?.toLongOrNull()
         fun visible(): Boolean = number("searchable") == 1L && number("browsable") == 1L
@@ -238,13 +240,19 @@ class TvProviderContent internal constructor(
             val intent = text("intent_uri")?.takeIf { it.isNotBlank() } ?: return null
             return ContentProgram(
                 id, owner, title, intent,
-                posterUri = text("poster_art_uri")?.takeIf { it.isNotBlank() },
-                thumbnailUri = text("thumbnail_uri")?.takeIf { it.isNotBlank() },
+                posterUri = optionalText("poster_art_uri"),
+                thumbnailUri = optionalText("thumbnail_uri"),
                 watchNextType = type,
                 lastEngagementTime = number("last_engagement_time_utc_millis")?.coerceAtLeast(0) ?: 0,
                 weight = number("weight")?.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())?.toInt() ?: 0,
                 playbackPositionMillis = number("last_playback_position_millis")?.coerceAtLeast(0) ?: 0,
                 durationMillis = number("duration_millis")?.coerceAtLeast(0) ?: 0,
+                logoUri = optionalText("logo_uri"),
+                description = optionalText("short_description") ?: optionalText("long_description"),
+                episodeTitle = optionalText("episode_title"),
+                seasonNumber = optionalText("season_display_number"),
+                episodeNumber = optionalText("episode_display_number"),
+                releaseDate = optionalText("release_date"),
             )
         }
     }
@@ -262,7 +270,11 @@ class TvProviderContent internal constructor(
         val WATCH_NEXT: Uri = Uri.parse("content://android.media.tv/watch_next_program")
         val CHANNELS: Uri = Uri.parse("content://android.media.tv/channel")
         val PREVIEW: Uri = Uri.parse("content://android.media.tv/preview_program")
-        val BASE_COLUMNS = arrayOf("_id", "package_name", "title", "intent_uri", "poster_art_uri", "thumbnail_uri", "searchable", "browsable", "last_playback_position_millis", "duration_millis")
+        val BASE_COLUMNS = arrayOf(
+            "_id", "package_name", "title", "intent_uri", "poster_art_uri", "thumbnail_uri", "searchable", "browsable",
+            "last_playback_position_millis", "duration_millis", "logo_uri", "short_description", "long_description",
+            "episode_title", "season_display_number", "episode_display_number", "release_date",
+        )
         val WATCH_COLUMNS = BASE_COLUMNS + arrayOf("watch_next_type", "last_engagement_time_utc_millis")
         val PREVIEW_COLUMNS = BASE_COLUMNS + arrayOf("channel_id", "weight")
         val CHANNEL_COLUMNS = arrayOf("_id", "package_name", "display_name", "type", "searchable", "browsable")

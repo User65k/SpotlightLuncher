@@ -124,24 +124,45 @@ Packages are by topic (`appearance/`, `apps/`, `arrange/`, `clock/`, `jobs/`, `l
 ## Published TV content
 
 `content/` holds the immutable `ContentCatalog`, channels and programs, the TV-listings access
-state, and ports for listings (`TvContent`), URI artwork (`ContentArtwork`), safe playback
-launches (`ContentLauncher`) and the user's controls (`ContentSettings`). Listings and artwork
-are slow reads in jobs, with a cancellation predicate. `TvContent.refresh` rechecks access after
-a permission change or an explicit retry and notifies listeners on main, even when the access
-state is unchanged. Android is watched only while there are listeners.
+state, and ports for listings (`TvContent`), URI artwork (`ContentArtwork`), publishing apps'
+logos or icons (`ContentSourceImages`), safe playback launches (`ContentLauncher`) and the user's
+controls (`ContentSettings`). Listings and images are slow reads in jobs, with a cancellation
+predicate. `ContentProgram` optionally carries a logo URI, description, episode title, season and
+episode display numbers, and release date, alongside playback duration. Display numbers stay
+strings because publishers may use labels rather than digits; dates stay as published.
+`TvContent.refresh` rechecks access after a permission change or an explicit retry and notifies
+listeners on main, even when the access state is unchanged. Android is watched only while there
+are listeners.
 
 `ContentPreferences` keeps two independent, default-off opt-ins: Watch Next and app channels.
-Source filters are per-package exclusions, independent for the two streams. New sources are
-included when a stream is enabled; Watch Next's four type filters are independent too. None of
-these controls writes another app's content or changes the stock launcher's configuration.
+Watch Next has per-package exclusions and four independent type filters. Channels are identified
+by `ChannelId` (package and provider id), with individual boolean overrides and a saved row order.
+An explicit channel choice overrides the legacy `disabledChannelSources` package exclusion only
+for that channel: its siblings and future channels remain excluded. No catalog load silently
+migrates or discards those legacy choices. None of these controls writes another app's content
+or changes the stock launcher's configuration.
+
+`ContentSources` derives Watch Next's actual publishers from the unfiltered catalog, not the
+installed app list. `contentSourceNames` supplies device labels, deduplicating launcher activities
+without home-screen renames; publishers with no launchable activity use their package names.
+`orderedChannels` gives the settings and home screen one order, including disabled channels in
+the settings. `movedChannel` exchanges adjacent published rows without wrapping, keeps absent
+identities in storage, and appends new channels in default order.
 
 `contentRows` applies those controls, excludes hidden source apps and Luncher itself as told by
 the screen, rejects empty titles/actions and cross-owner channel cards, removes duplicates and
-omits empty rows. Watch Next comes first, most recently engaged first; channels follow by source
-name and id, their cards by descending published weight. At most 12 rows and 20 cards per row
+omits empty rows. Watch Next comes first, most recently engaged first; channels follow the saved
+order, then source name and id for new channels, their cards by descending published weight. At most 12 rows and 20 cards per row
 bound the rendered catalog. Models may hold more: the adapter also bounds what it reads.
 
-The shared fakes live in `src/testFixtures/…/content/`, with rule and fixture tests next to the
+`featuredPrograms` selects only NEW Watch Next entries while Watch Next and its NEW type are
+enabled. It applies Watch Next's source exclusions and the screen's supplied hidden/own package
+exclusions, requires a title, action, publisher and poster or thumbnail, deduplicates by package
+and id, and returns at most ten entries by descending engagement time then id. Equal sort keys
+keep catalog order. Channel choices do not affect it.
+
+The shared fakes, including `FakeContentSourceImages` (images by package and recorded size
+requests), live in `src/testFixtures/…/content/`, with rule and fixture tests next to the
 other domain tests. The Android adapters and URI security rules belong to
 [`platform/`](../platform/README.md#optional-tv-content); the rows and their focus behavior to
 [`feature/home/`](../feature/home/README.md), their controls to

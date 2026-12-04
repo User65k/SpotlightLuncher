@@ -96,13 +96,19 @@
                 android:stateListAnimator="@animator/home_settings_press" />
         </com.luncher.launcher.home.TopBarView>
 
-        <!-- The grid keeps this whole viewport's height and its own scrolling. Optional content
+        <!-- A ready featured header shares the first viewport with the grid. Optional content
              follows it, never replacing or flattening its tiles into app carousels. -->
         <com.luncher.launcher.home.HomeBody
             android:id="@+id/home_body"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
+
+            <com.luncher.launcher.home.FeaturedContentView
+                android:id="@+id/home_featured"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
 
             <com.luncher.launcher.home.AppTilesView
                 android:id="@+id/home_apps"

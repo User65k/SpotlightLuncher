@@ -9,12 +9,13 @@ import android.widget.Scroller
 import com.luncher.domain.apps.LaunchableApp
 
 /**
- * A viewport-height app grid, unchanged, followed by optional content. The grid keeps its own
- * layout height and scrolling, including center/bottom alignment and moving apps. Only leaving
- * its bottom edge scrolls this body; the top bar is outside it and never moves.
+ * A first viewport shared by a ready featured header and the app grid, followed by optional
+ * content. Without a ready header the grid keeps the whole viewport. Only leaving its bottom
+ * edge scrolls this body; the top bar is outside it and never moves.
  */
 internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(context, attrs) {
     private val scroller = Scroller(context)
+    private lateinit var featured: FeaturedContentView
     private lateinit var tiles: AppTilesView
     private lateinit var rows: LinearLayout
     private var gridFocus: LaunchableApp? = null
@@ -24,6 +25,7 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
 
     override fun onFinishInflate() {
         super.onFinishInflate()
+        featured = findViewById(R.id.home_featured)
         tiles = findViewById(R.id.home_apps)
         rows = findViewById(R.id.home_content_rows)
     }
@@ -55,13 +57,19 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = MeasureSpec.getSize(heightMeasureSpec)
-        tiles.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        if (featured.visibility != GONE) {
+            featured.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
+        }
+        val headerHeight = if (featured.visibility == GONE) 0 else featured.measuredHeight
+        tiles.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height - headerHeight, MeasureSpec.EXACTLY))
         rows.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         setMeasuredDimension(width, height)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        tiles.layout(0, 0, width, height)
+        val headerHeight = if (featured.visibility == GONE) 0 else featured.measuredHeight
+        featured.layout(0, 0, width, headerHeight)
+        tiles.layout(0, headerHeight, width, height)
         rows.layout(0, height, width, height + rows.measuredHeight)
         scroller.forceFinished(true)
         val focused = findFocus()

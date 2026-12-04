@@ -3,17 +3,23 @@ package com.luncher.launcher.home
 import android.animation.AnimatorInflater
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Handler
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Toast
 import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentRow
@@ -131,6 +137,29 @@ internal class ContentCardView(
     private val handler: Handler,
 ) : LinearLayout(context) {
     private val image = ImageView(context)
+    private val poster = FrameLayout(context)
+    private val progress = if (program.watchNextType != null && program.durationMillis > 0) {
+        ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            id = R.id.home_content_progress
+            isIndeterminate = false
+            max = 10_000
+            // Divide before scaling: providers can publish millisecond values close to Long.MAX_VALUE.
+            progress = (program.playbackPositionMillis.coerceIn(0, program.durationMillis).toDouble() /
+                program.durationMillis * max).toInt()
+            minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            progressDrawable = LayerDrawable(arrayOf(
+                GradientDrawable().apply { setColor(0xCC202020.toInt()) },
+                ClipDrawable(GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()) }, Gravity.START, ClipDrawable.HORIZONTAL),
+            )).apply {
+                setId(0, android.R.id.background)
+                setId(1, android.R.id.progress)
+            }
+            progressBackgroundTintList = ColorStateList.valueOf(0xCC202020.toInt())
+            isFocusable = false
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    } else null
     private val visibleBounds = Rect()
     private var artwork: LatestRequest? = null
     private var loading = false
@@ -157,7 +186,15 @@ internal class ContentCardView(
             cornerRadius = 8 * resources.displayMetrics.density
         }
         image.clipToOutline = true
-        addView(image, LayoutParams(LayoutParams.MATCH_PARENT, 1))
+        poster.addView(image, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        progress?.let { bar ->
+            val margin = resources.getDimensionPixelSize(R.dimen.home_content_progress_inset)
+            poster.addView(bar, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,
+                resources.getDimensionPixelSize(R.dimen.home_content_progress_height), Gravity.BOTTOM).apply {
+                setMargins(margin, 0, margin, margin)
+            })
+        }
+        addView(poster, LayoutParams(LayoutParams.MATCH_PARENT, 1))
         addView(contentText(context, program.title, 16f).apply { id = R.id.home_content_title },
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(contentText(context, source, 12f), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -171,6 +208,7 @@ internal class ContentCardView(
     }
 
     fun accent(color: Int) {
+        progress?.progressTintList = ColorStateList.valueOf(color)
         background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
                 cornerRadius = 10 * resources.displayMetrics.density
@@ -181,7 +219,7 @@ internal class ContentCardView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // Bounded artwork in pixels, including at unusual TV densities; no full-size posters kept.
-        image.layoutParams.height = ((MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight) * 9 / 16).coerceAtLeast(1)
+        poster.layoutParams.height = ((MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight) * 9 / 16).coerceAtLeast(1)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 

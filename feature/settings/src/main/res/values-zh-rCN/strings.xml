@@ -10,6 +10,14 @@
     <string name="settings_content_watch_next">接着看</string>
     <string name="settings_content_channels">应用频道</string>
     <string name="settings_content_show">在主屏幕上显示</string>
+    <string name="settings_content_watch_next_sources">接着看应用</string>
+    <string name="settings_content_channel_rows">频道</string>
+    <string name="settings_content_sources">已发布的来源</string>
+    <string name="settings_content_move">移动</string>
+    <string name="settings_content_channels_hint">确定：开关 · 向右：移动</string>
+    <string name="settings_content_moving_hint">上下：移动 · 向左或返回：完成</string>
+    <string name="settings_content_loading">正在加载来源…</string>
+    <string name="settings_content_no_sources">没有已发布的来源</string>
     <string name="settings_content_continue">继续观看</string>
     <string name="settings_content_next">下一集</string>
     <string name="settings_content_new">新内容</string>

@@ -27,7 +27,8 @@ feature/settings/
     │   │   ├── Sheet.kt          placeAsSheet: a panel's window as a side sheet on the home screen's gear's side
     │   │   ├── SettingsActivity.kt   the settings panel: lists the domain's settingsMenu, opens entries
     │   │   ├── HideAppsActivity.kt   the Hide apps list: every app by name; OK hides or shows one
-    │   │   ├── ContentSourcesActivity.kt   optional Watch Next and app channels: access, types and package sources
+    │   │   ├── ContentSourcesActivity.kt   optional TV content: access, types, publisher submenus and channel row ordering
+    │   │   ├── ContentSourcesList.kt   settles a moved channel's selection before the next key
     │   │   ├── Chip.kt           Chip (an app's "Hidden"), ChipFrame (a stepped value between its arrows)
     │   │   ├── AppearanceActivity.kt the appearance editor: the options, Left and Right step them
     │   │   ├── AppearancePreviewView.kt  the editor's preview: an illustration of the home screen
@@ -198,20 +199,30 @@ TV content (`ContentSourcesActivity`) is a side sheet in the settings panel's pl
 same theme, RTL content, gear-side placement and short fade as Hide apps. Watch Next and App
 channels are independent master switches, both off by default. Below them are Watch Next's
 Continue watching, Next episode, New content and Watchlist types, all allowed by default, then
-the installed apps' Watch Next sources and channel sources. Each source row has its device label
-and the stream it controls. Multiple launcher activities in a package produce one source in each
-stream, by the domain's device-label order, without home-screen renames or hidden states. An
-uninstalled app leaves the list but keeps its saved choices for when it returns.
+two folders: Watch Next apps and Channels. OK or Right opens one in the same sheet; Left or
+Back returns to its folder without closing the activity. The current submenu survives recreation.
+
+Watch Next apps lists only packages that actually publish readable Watch Next entries, once per
+package, using the device's label rather than a home-screen rename, or the package where no TV
+launcher activity exists. Channels lists individual published channels, including empty and
+disabled ones, with their publisher below the title. OK switches only that channel on or off.
+Right holds the selected channel for reordering: its chip and the hint change, Up and Down move
+it across the adjacent row and save immediately, and Left or Back stops moving without leaving
+the submenu. Directions are the physical D-pad keys even in RTL. There is no wrap at either end.
+`ContentSourcesList` settles the moved row at once, so Left then OK before the next frame acts
+on the channel just moved, not its neighbor. The domain owns publisher selection, package/channel identity, legacy exclusions and ordering
+([`domain/`](../../domain/README.md#published-tv-content)). Absent publishers and channels keep
+their saved choices and order for when they return.
 
 Every toggle is saved immediately through `ContentSettings`; turning off a master preserves its
-types and source filters. All preferences, including both masters, deliberately remain editable
-when access is missing, the provider is unavailable, or the device is unsupported: they can be
-configured ahead of access, but cannot make content appear until access is available. Turning a
+types, source filters, individual channel choices and row order. Masters and type filters remain
+editable when access is missing, the provider is unavailable, or the device is unsupported. A
+source submenu then explains the missing access instead of inventing installed-app sources. Turning a
 master on never grants access or requests permission. These choices affect Luncher only, not
 another launcher's settings or the publishing app. The hint explains that only content apps publish can
 appear: allowing a source cannot make a private catalog available. The list uses `LookAheadListView`
 in a `ScrollFrame`, recycling equal-height `ListEntry` rows with a context line and On/Off chip.
-`ContentRowHeights` reserves the same text heights for all labels, installed source names and
+`ContentRowHeights` reserves the same text heights for all labels, publisher names, reorder chips and
 access states before the list measures its first row, including their fallback fonts. Its minimum
 row height leaves enough spare room for the list's whole-row fitting to squeeze without cutting
 text. Access and its action scroll with the preferences, leaving the short sheet room for its rows.
@@ -230,14 +241,19 @@ access actions leave every stored preference unchanged, including a master alrea
 the user. The application's permission declarations and adapter wiring belong to `:app`, not
 this feature.
 
-`SettingsGraph` supplies `tvContent` and `contentSettings`. The panel follows these ports, installed
-apps and the theme from `onStart` to `onStop`, rereads them on return, and checks access again on
-resume after a permission change. It loads no content catalog, starts no jobs and leaves no
-listener or recovery dialog behind while stopped. A permission result arriving while stopped
-still refreshes the shared port once for its other listeners, but does no panel read or dialog
-work. Its stored result is shown on the next start. `ContentSourcesActivityTest` covers the
-preferences, package sources, lifecycle, shared refresh notifications, Down then OK and recovery
-paths; `ContentSourcesLayoutTest` checks the sheet, fitted rows and recovery dialogs on every supported TV screen and language, on API 33 and 36.
+`SettingsGraph` supplies `tvContent`, `contentSettings`, installed apps and `jobs`. The panel
+follows their notifications and the theme from `onStart` to `onStop`, rereads them on return,
+and checks access again on resume after a permission change. Only an open source submenu with
+available access reads a catalog, through `LatestRequest` at `JobPriority.CONTENT`; the empty
+list shows a loading row while waiting. A newer provider notification replaces the request,
+leaving no late result, job, listener or recovery dialog behind while stopped. Merely opening
+the root panel does no catalog work. A permission result arriving while stopped still refreshes
+the shared port once for its other listeners, but does no panel read or dialog work. Its stored
+result is shown on the next start. `ContentSourcesActivityTest` covers publisher-only lists,
+independent channels, legacy choices, ordering, job cancellation, lifecycle and recovery. The
+instrumented test drives the submenus and reorder mode with real D-pad and Back keys;
+`ContentSourcesLayoutTest` checks the root, submenus, moving hint, fitted rows and recovery
+dialogs on every supported TV screen and language, on API 33 and 36.
 
 ### Appearance
 
