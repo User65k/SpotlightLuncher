@@ -24,6 +24,9 @@ feature/home/
     │   │   ├── TopBarView.kt     the top bar: the clock and the settings entry where the appearance puts them
     │   │   ├── ClockView.kt      the top bar's time and date, following the Clock port
     │   │   ├── OutlinedTextView.kt  a text on the wallpaper, with :ui's WallpaperOutline around it
+    │   │   ├── HomeBody.kt      keeps the grid's viewport height; scrolls to optional content below it
+    │   │   ├── HomeContent.kt   follows content opt-ins and provider changes; cancellable reads and visible artwork
+    │   │   ├── ContentRowView.kt  horizontal published-content cards, their focus and bounded artwork
     │   │   ├── AppTilesView.kt   places the tiles where the domain's TileLayout says; scrolls
     │   │   ├── AppTileView.kt    one app: its image, or its picture as prepared, read, with its look, drawn by :ui's TilePainter;
     │   │   │                     focus zoom with a frame or a lift and shadow; its name; held while moved; drawn again once
@@ -396,13 +399,83 @@ next row's tile nearest across, which in full rows is the one right above or bel
 near, which a centered row half a column off puts on either side, the left one. Right after a move
 Up or Down, the opposite key goes back to the tile it came from, even where another is as near or
 nearer, so Down then Up is always a round trip; a move Left or Right forgets the way back. Up out
-of the first row is the only way to the top bar; at every other edge the focus stays.
+of the first row is the only way to the top bar; at every other edge the focus stays, except Down
+from the bottom row when optional content is present (below).
 
 `TileFocus` (`:domain`) decides all of this; `AppTilesView` asks it in `focusSearch`, and forgets
 its last move whenever a tile moves. Android's own search would go to the nearest view that way
 anywhere on the screen: past a row's end to a tile of another row, and to the settings gear, which
 on a 1080p TV ends a pixel right of the last tile, as the tiles' width rounds down. It only takes
 Up out of the tiles, where the gear is the one thing above.
+
+### Optional content rows
+
+The app grid stays the app grid: no app rows, no change to its tiles, alignment, menus, stored
+order or move mode. `HomeBody` gives it exactly the viewport height below the fixed top bar, as
+without content, and the grid keeps its own scrolling when it has more apps. Published content
+follows this whole section. Down from the grid's bottom row reaches the first content card; Up
+from that row returns to the tile it left, or a remaining tile if that app was removed. Without
+apps, Down from the settings gear reaches the first content card, and Up returns to the gear.
+With apps, Down from the gear stays in the grid, even when scrolling has put a content card
+closer to it on screen. An app being moved never leaves the grid for content.
+
+`HomeContent` follows `ContentSettings` from `onStart` to `onStop`. Both master opt-ins default
+to off: without either, no provider is watched or read, and no content changes the layout. With
+an opt-in, `TvContent` is watched over the same lifetime. Once subscribed, home calls its main-thread
+`refresh` to recheck the grant and provider recovery, then returns. The required notification
+starts the one initial read, whether it arrives synchronously or is posted to main; home never
+starts a second read alongside it. Resuming from a panel while still started rechecks it too;
+the first resume after start skips this duplicate check. Neither check runs with both opt-ins
+off or after home stops. Access other than `AVAILABLE` leaves no rows and opens no permission
+dialog: permission is managed in settings. Reads run through `LatestRequest` at
+`JobPriority.CONTENT`; results return through a main-thread `Handler`. A
+new event drops the old request, and stopping home cancels queued work and prevents late results
+from reaching its views.
+
+`contentRows` in `:domain` supplies the order, filters and bounds, including the per-source
+controls and Watch Next types. The screen passes source names and excludes Luncher and packages
+whose launchable activities are all hidden. It renders only the domain's bounded rows and cards.
+A card's title and source label use the same outlined text as the top bar. OK calls
+`ContentLauncher.open` with the published program; a refused action shows a translated toast.
+Home neither parses nor starts a program's launch intent itself.
+
+Each `ContentRowView` scrolls horizontally, keeping Left and Right inside that row, including at
+its ends. Up and Down move between rows. The body scrolls to show the row, leaving room for the
+focused card's zoom and the TV's overscan margin; row targets use the column's and row's positions
+in body content coordinates, independent of how far the body has already scrolled. The top bar
+never scrolls. A provider refresh
+keeps focus on the same row and program where they remain, otherwise a nearby card or the grid.
+An app-list change does not take focus away from content. Body scrolling also updates the grid's
+window origin, which its Frosted tiles and tile-menu/picker placement use.
+
+Artwork is requested only for cards on screen, at their displayed image dimensions, one image
+per `LatestRequest` job at `JobPriority.CONTENT_ARTWORK`. A source app's own banner or icon card
+shows immediately through `HomeGraph.appBanners`, the uncached app-owned images: content-sized
+placeholders must never replace the grid-sized files kept by `appImages`. The visible placeholders
+are shared by package and card dimensions rather than decoded per program. An
+accessible `content://` or `android.resource://` thumbnail is requested before a poster, and stays
+if the poster fails. Only a remote thumbnail is a fallback after the poster, never a retry of the
+local thumbnail. A successful poster replaces the local image and skips any remote-thumbnail
+fallback; failure keeps the last image or source placeholder. Unsupported URIs, including
+`file://`, queue no artwork job. This small request plan is made with the card, not on each scroll
+into view; visible cards reuse their source image and image drawable as the body scrolls. Off-screen
+cards cancel their requests and release their bitmaps; home stopping does that for every card
+and clears the shared placeholders. Only metadata and focus survive a return.
+
+`HomeContentTest` checks synchronous and posted initial refresh notifications, cache-port separation,
+jobs, lifecycle cancellation (queued, running and
+already-posted results), filters, focus handoffs and restoration, already-scrolled row coordinates,
+move mode, launching, artwork fallback and visible images reused while scrolling. `HomeContentLayoutTest`
+checks the grid stays unchanged and focused cards stay visible on every supported TV and in each
+language, on API 33 and 36. Existing screenshots use the default, disabled opt-ins.
+
+For real-key integration tests in `:app`, the stable IDs are `home_body`, `home_apps`,
+`home_content_rows`, `home_content_heading`, `home_content_card`, `home_content_artwork` and
+`home_content_title`. A row's tag is its domain ID (`watch_next` or
+`channel:<package>:<channel-id>`); a card's tag is `<package>:<program-id>`. IDs within rows repeat,
+so scope a card matcher to its row. Exercise Down through the full grid, Down into content, both
+horizontal edges, Up back to the same grid tile, OK, settings toggles while home is started, and
+Home/return during a queued or running artwork load.
 
 ## A tile's menu
 

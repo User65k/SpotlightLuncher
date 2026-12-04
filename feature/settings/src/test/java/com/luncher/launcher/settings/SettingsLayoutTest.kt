@@ -111,7 +111,20 @@ class SettingsLayoutTest(private val screen: TvScreen) {
             assertWhole(screen, entries.getChildAt(i).findViewById(R.id.settings_entry_title))
         }
         val place = activity.findViewById<View>(R.id.settings_panel).layoutParams
-        assertPanelFits(activity, place.width, place.height)
+        val panel = activity.findViewById<View>(R.id.settings_panel)
+        val metrics = activity.resources.displayMetrics
+        val margin = activity.resources.getDimensionPixelSize(R.dimen.settings_sheet_margin)
+        assertTrue("sheet width on $screen", place.width <= metrics.widthPixels - 2 * margin)
+        assertTrue("sheet height on $screen", place.height <= metrics.heightPixels - 2 * margin)
+        assertEquals(place.height, panel.height)
+        // Four entries need not all fit on a short TV. Each remains reachable in the existing scroll.
+        for (i in 0 until entries.childCount) {
+            assertTrue(entries.getChildAt(i).requestFocus())
+            shadowOf(Looper.getMainLooper()).idle()
+            val scroll = activity.findViewById<ViewGroup>(R.id.settings_entries_scroll)
+            val row = entries.getChildAt(i)
+            assertTrue("entry $i is below the scroll on $screen", row.bottom - scroll.scrollY <= scroll.height)
+        }
     }
 
     @Test

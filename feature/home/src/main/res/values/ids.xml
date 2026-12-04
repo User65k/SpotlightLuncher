@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Repeated in each optional content row/card; use the row's tag to distinguish rows. -->
+    <item name="home_content_heading" type="id" />
+    <item name="home_content_card" type="id" />
+    <item name="home_content_artwork" type="id" />
+    <item name="home_content_title" type="id" />
+</resources>

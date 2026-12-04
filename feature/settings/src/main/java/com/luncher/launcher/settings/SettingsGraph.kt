@@ -10,6 +10,8 @@ import com.luncher.domain.apps.AppImages
 import com.luncher.domain.apps.InstalledApps
 import com.luncher.domain.apps.PreparedTileImages
 import com.luncher.domain.apps.PreparedTiles
+import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.TvContent
 import com.luncher.domain.jobs.Jobs
 import com.luncher.domain.pictures.FolderPictures
 import com.luncher.domain.pictures.PictureImages
@@ -26,6 +28,12 @@ import com.luncher.domain.wallpaper.Wallpaper
 interface SettingsGraph {
     val installedApps: InstalledApps
     val appArrangements: AppArrangements
+
+    /** Published TV listings' access state, watched only while the content panel shows. */
+    val tvContent: TvContent
+
+    /** Independent opt-ins and source filters for Watch Next and app channels. */
+    val contentSettings: ContentSettings
 
     /** What the user set for each app: Hide apps shows the name given beside the real one; the tile banner picker stores the picture on its tile. */
     val appCustomizations: AppCustomizations

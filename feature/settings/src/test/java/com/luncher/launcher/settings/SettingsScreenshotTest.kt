@@ -56,7 +56,7 @@ class SettingsScreenshotTest {
         activity.findViewById<View>(R.id.settings_panel).captureFocused("src/test/screenshots/settings/settings_panel.png")
     }
 
-    // 720p at the 1080p density, 640x360 dp, the shortest TV screen: all three entries fit.
+    // 720p at the 1080p density, 640x360 dp, the shortest TV screen: entries scroll if needed.
     @Test
     @Config(qualifiers = "+w640dp-h360dp")
     fun settingsPanelOnASmallScreen() {

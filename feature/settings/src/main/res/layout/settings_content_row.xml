@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One height for every row: two title lines and a context line. Installed app names alone may
+     end in an ellipsis. The chip is the toggle's On/Off, or the access row's Allow/Retry action. -->
+<com.luncher.launcher.ui.ListEntry xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="@dimen/row_height"
+    android:orientation="horizontal"
+    android:paddingLeft="@dimen/entry_padding"
+    android:paddingTop="@dimen/settings_entry_padding_vertical"
+    android:paddingRight="@dimen/entry_padding"
+    android:paddingBottom="@dimen/settings_entry_padding_vertical">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:duplicateParentState="true"
+        android:orientation="vertical">
+
+        <com.luncher.launcher.ui.ThemedText
+            android:id="@+id/settings_content_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:duplicateParentState="true"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:minLines="2"
+            android:textSize="@dimen/text_entry" />
+
+        <com.luncher.launcher.ui.ThemedText xmlns:app="http://schemas.android.com/apk/res-auto"
+            android:id="@+id/settings_content_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:duplicateParentState="true"
+            android:singleLine="true"
+            android:textSize="@dimen/text_supporting"
+            app:colorRole="onSurfaceVariant" />
+    </LinearLayout>
+
+    <com.luncher.launcher.settings.Chip
+        android:id="@+id/settings_content_value"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/settings_appearance_value_gap"
+        android:duplicateParentState="true"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="center"
+        android:minHeight="@dimen/settings_chip_height"
+        android:paddingLeft="@dimen/settings_chip_padding"
+        android:paddingRight="@dimen/settings_chip_padding"
+        android:singleLine="true"
+        android:textSize="@dimen/text_supporting" />
+</com.luncher.launcher.ui.ListEntry>

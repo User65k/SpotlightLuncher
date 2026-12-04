@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Optional published TV content: requested explicitly from the content settings on API 26+. -->
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
+    <!-- Posters are fetched only for visible, enabled content. No account or tracking service. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- TV-only app: require leanback, don't require a touchscreen. -->
     <uses-feature
         android:name="android.software.leanback"

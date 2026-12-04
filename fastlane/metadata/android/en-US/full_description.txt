@@ -11,6 +11,8 @@ Features:
 - Set your own pictures as wallpaper, with dim and blur options
 - Set your own custom banners for app tiles (transparency supported)
 - Pick an accent color and a dark or light theme for menus and settings
+- Optional Watch Next with source and content-type filters (Android 8.0+)
+- Optional app content channels with independent per-app toggles (Android 8.0+)
 
 On the way:
 
@@ -24,7 +26,10 @@ On the way:
 Application goals:
 
 - Instant startup and minimal memory usage, with no background services
-- Offline by design: no internet, no ads, no tracking, no accounts
+- The app grid and picture library work offline, without accounts or tracking
+- Optional TV content requests listings access and loads remote posters for visible cards
 - No frameworks or dependencies, just plain Kotlin
+
+Watch Next and app channels are off by default. Enable them in Settings → TV content. Only content apps publish and make readable can appear. Posters load in the background, using local artwork or an app image as a placeholder. Remote image requests disclose the device's IP address and the requested image URL to the image host. Selecting a card opens the publishing app for playback.
 
 Once installed, Luncher shows up in your TV's list of apps. You can open it from there to try it out, but the Home button on the remote still takes you back to the TV's own launcher. Detailed instructions to make it your default home screen depend on the device model.

@@ -14,6 +14,44 @@
     <string name="settings_app_renamed">Renamed: \u2068%1$s\u2069</string>
     <!-- Shown in that list when the device has no TV apps. -->
     <string name="settings_no_apps">No TV apps installed</string>
+    <!-- The settings entry and side-sheet title for optional published TV content. -->
+    <string name="settings_content">TV content</string>
+    <!-- Above the content preferences: apps must publish TV listings, not their entire catalog. -->
+    <string name="settings_content_hint">Only content published by apps can appear.</string>
+    <!-- The independent master switch, and context below its types and per-app source rows. -->
+    <string name="settings_content_watch_next">Watch Next</string>
+    <!-- The other independent master switch, and context below its per-app source rows. -->
+    <string name="settings_content_channels">App channels</string>
+    <!-- Below either master switch: each changes whether its content shows on the home screen. -->
+    <string name="settings_content_show">Show on home screen</string>
+    <!-- Watch Next type: a program started but not finished. -->
+    <string name="settings_content_continue">Continue watching</string>
+    <!-- Watch Next type: the next episode of a series. -->
+    <string name="settings_content_next">Next episode</string>
+    <!-- Watch Next type: a newly available program. -->
+    <string name="settings_content_new">New content</string>
+    <!-- Watch Next type: a program saved to watch later. -->
+    <string name="settings_content_watchlist">Watchlist</string>
+    <!-- Access row and recovery dialog title: the device's published TV listings. -->
+    <string name="settings_content_listings">TV listings</string>
+    <!-- Access states below that row's title, kept short for a side sheet. -->
+    <string name="settings_content_available">Available</string>
+    <!-- The device has TV listings, but reading them requires permission. -->
+    <string name="settings_content_permission">Permission needed</string>
+    <!-- The result of refusing, cancelling, or being unable to grant the permission. -->
+    <string name="settings_content_denied">Not granted</string>
+    <!-- TV listings do not exist on Android versions older than 8.0. -->
+    <string name="settings_content_unsupported">Android 8.0+ required</string>
+    <!-- A missing or failing TV provider. The row's Retry action opens recovery guidance. -->
+    <string name="settings_content_unavailable">Unavailable</string>
+    <!-- Explicit action on the TV listings row, the only way to request permission. -->
+    <string name="settings_content_allow">Allow</string>
+    <!-- Access row action and recovery dialog button. It checks access again. -->
+    <string name="settings_content_retry">Retry</string>
+    <!-- After permission is denied, including devices that cannot grant it to a launcher. -->
+    <string name="settings_content_permission_text">TV listings access was not granted. Allow it in the device’s app permissions, then try again. Some devices do not grant this permission to other launchers.</string>
+    <!-- A provider may be absent or disabled. Retrying never turns either master switch on. -->
+    <string name="settings_content_unavailable_text">TV listings are unavailable. Check that the device’s TV services are enabled, then try again. Some devices do not provide TV listings.</string>
     <!-- The entry that opens the editor of the home screen's look, and that editor's title. -->
     <string name="settings_appearance">Appearance</string>
     <!-- In the appearance editor: the title of the options for the home screen's app tiles. -->

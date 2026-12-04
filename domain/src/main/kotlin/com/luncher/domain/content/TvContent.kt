@@ -1,0 +1,59 @@
+package com.luncher.domain.content
+
+/** Whether the device's TV listings can be read. HOME status alone does not grant access. */
+enum class ContentAccess { UNSUPPORTED, PERMISSION_REQUIRED, AVAILABLE, UNAVAILABLE }
+
+enum class WatchNextType { CONTINUE, NEXT, NEW, WATCHLIST }
+
+/** A published card. Its package owns the action; URI strings are untrusted input. */
+data class ContentProgram(
+    val id: Long,
+    val packageName: String,
+    val title: String,
+    val intentUri: String,
+    val posterUri: String? = null,
+    val thumbnailUri: String? = null,
+    val watchNextType: WatchNextType? = null,
+    val lastEngagementTime: Long = 0,
+    val weight: Int = 0,
+    val playbackPositionMillis: Long = 0,
+    val durationMillis: Long = 0,
+)
+
+data class ContentChannel(
+    val id: Long,
+    val packageName: String,
+    val title: String,
+    val programs: List<ContentProgram>,
+)
+
+data class ContentCatalog(
+    val watchNext: List<ContentProgram> = emptyList(),
+    val channels: List<ContentChannel> = emptyList(),
+)
+
+/**
+ * TV apps' searchable published content, not their private catalog or viewing history.
+ * [read] is slow work, called in a job; it must give up when stopped or a provider fails to answer.
+ * Listeners run on the main thread, and Android is watched only while there are listeners.
+ */
+interface TvContent {
+    fun access(): ContentAccess
+
+    /** Rechecks access after permission changes or an explicit retry. Always notifies existing listeners on main, even if access is unchanged. */
+    fun refresh()
+
+    fun read(stopped: () -> Boolean): ContentCatalog
+    fun addListener(listener: () -> Unit)
+    fun removeListener(listener: () -> Unit)
+}
+
+/** Decodes one untrusted local or remote artwork URI at display size, in a cancellable job. */
+interface ContentArtwork<Image> {
+    fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Image?
+}
+
+/** Opens a card only in the publishing app, without forwarding URI grants or arbitrary tasks. */
+interface ContentLauncher {
+    fun open(program: ContentProgram): Boolean
+}

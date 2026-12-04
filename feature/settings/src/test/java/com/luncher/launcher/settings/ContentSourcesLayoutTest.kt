@@ -1,0 +1,192 @@
+package com.luncher.launcher.settings
+
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ListView
+import android.widget.TextView
+import com.luncher.domain.apps.FakeInstalledApps
+import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.content.ContentAccess
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentPreferences
+import com.luncher.domain.content.FakeTvContent
+import com.luncher.domain.content.TvContent
+import com.luncher.launcher.testing.TV_SCREENS_IN_EVERY_LANGUAGE
+import com.luncher.launcher.testing.TvScreen
+import com.luncher.launcher.testing.assertApart
+import com.luncher.launcher.testing.assertDialogFits
+import com.luncher.launcher.testing.assertWhole
+import com.luncher.launcher.testing.bounds
+import com.luncher.launcher.ui.LookAheadListView
+import java.util.Locale
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The content side sheet and recovery messages, at every supported size, font and language. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [33, Config.TARGET_SDK])
+class ContentSourcesLayoutTest(private val screen: TvScreen) {
+
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun screens() = TV_SCREENS_IN_EVERY_LANGUAGE.map { arrayOf<Any>(it) }
+    }
+
+    private val defaultLocale = Locale.getDefault()
+    private var access = ContentAccess.PERMISSION_REQUIRED
+
+    @After
+    fun restoreLocale() = Locale.setDefault(defaultLocale)
+
+    @Before
+    fun useScreenAndFakes() {
+        RuntimeEnvironment.setFontScale(screen.fontScale)
+        RuntimeEnvironment.setQualifiers(screen.qualifiers)
+        val application = RuntimeEnvironment.getApplication() as SettingsTestApplication
+        Locale.setDefault(application.resources.configuration.locales[0])
+        application.graph = object : TestSettingsGraph() {
+            override val installedApps = FakeInstalledApps((1..20).map {
+                app("app%02d".format(it)).let { source ->
+                    source.copy(label = when (it % 3) {
+                        0 -> "电影"
+                        1 -> "App %02d".format(it)
+                        else -> "أفلام"
+                    })
+                }
+            })
+            override val tvContent = object : TvContent by FakeTvContent() {
+                override fun access() = access
+                override fun read(stopped: () -> Boolean): ContentCatalog = error("No catalog work in settings")
+            }
+        }
+    }
+
+    private fun start() = Robolectric.buildActivity(ContentSourcesActivity::class.java).setup()
+    private fun ContentSourcesActivity.list() = findViewById<ListView>(R.id.settings_content_rows)
+
+    private fun ContentSourcesActivity.layOutSheet(): ViewGroup {
+        val sheet = window.attributes
+        val panel = findViewById<ViewGroup>(R.id.settings_content_panel)
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(sheet.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(sheet.height, View.MeasureSpec.EXACTLY),
+        )
+        panel.layout(0, 0, sheet.width, sheet.height)
+        return panel
+    }
+
+    private fun assertRowFits(row: View) {
+        val label = row.findViewById<TextView>(R.id.settings_content_label)
+        assertWhole(screen, label)
+        assertWhole(screen, row.findViewById(R.id.settings_content_detail))
+        val names = label.parent as View
+        assertTrue("labels at ${names.top}..${names.bottom} in a row ${row.height} px tall on $screen",
+            names.top >= 0 && names.bottom <= row.height)
+        val value = row.findViewById<TextView>(R.id.settings_content_value)
+        if (value.visibility == View.VISIBLE) {
+            assertWhole(screen, value)
+            assertTrue("value at ${value.top}..${value.bottom} in a row ${row.height} px tall on $screen",
+                value.top >= 0 && value.bottom <= row.height)
+        }
+    }
+
+    private fun assertFittedRows(list: ListView) {
+        for (i in 0 until list.childCount) {
+            val row = list.getChildAt(i)
+            assertRowFits(row)
+            assertEquals("fitted row height on $screen", (list as LookAheadListView).rowHeight, row.height)
+        }
+    }
+
+    @Test
+    fun `the sheet fits, all static labels and states are whole and all rows have one height`() {
+        val controller = start()
+        val activity = controller.get()
+        val sheet = activity.window.attributes
+        val panel = activity.layOutSheet()
+        val metrics = activity.resources.displayMetrics
+        val margin = activity.resources.getDimensionPixelSize(R.dimen.settings_sheet_margin)
+        assertTrue("sheet width on $screen", sheet.width <= metrics.widthPixels - 2 * margin)
+        assertEquals(metrics.heightPixels - 2 * margin, sheet.height)
+        assertWhole(screen, activity.findViewById(R.id.settings_content_title))
+        assertWhole(screen, activity.findViewById(R.id.settings_content_hint))
+        val list = activity.list()
+        assertTrue("list has room on $screen", list.height > list.paddingTop + list.paddingBottom)
+        assertEquals(panel.height - panel.paddingBottom, (list.parent as View).bottom)
+        assertApart(screen, "hint and list", bounds(activity.findViewById(R.id.settings_content_hint)), bounds(list.parent as View))
+        assertTrue("sources can scroll on $screen", list.canScrollVertically(1))
+        // Check the fitted rows too: measuring a row alone cannot catch content taller than the
+        // height the whole-row list gives it on a short screen.
+        assertFittedRows(list)
+
+        val graph = (RuntimeEnvironment.getApplication() as SettingsTestApplication).graph
+        val heights = mutableSetOf<Int>()
+        for (enabled in listOf(false, true)) {
+            graph.contentSettings.save(ContentPreferences(watchNextEnabled = enabled, channelsEnabled = enabled,
+                disabledWatchNextSources = if (enabled) emptySet() else setOf("com.example.app01"),
+                disabledChannelSources = if (enabled) emptySet() else setOf("com.example.app01")))
+            for (state in ContentAccess.entries) {
+                access = state
+                controller.pause().resume()
+                activity.layOutSheet()
+                assertFittedRows(list)
+                // Measure recycled rows apart, before the list fits them to whole rows.
+                var recycled: View? = null
+                for (i in 0 until list.count) {
+                    val row = list.adapter.getView(i, recycled, list)
+                    recycled = row
+                    row.measure(
+                        View.MeasureSpec.makeMeasureSpec(list.width - list.paddingLeft - list.paddingRight, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    )
+                    row.layout(0, 0, row.measuredWidth, row.measuredHeight)
+                    heights += row.height
+                    assertRowFits(row)
+                }
+            }
+        }
+        assertEquals("uniform row heights on $screen: $heights", 1, heights.size)
+        assertTrue(list.requestFocusFromTouch())
+        for (position in listOf(7, list.count - 1)) {
+            list.setSelection(position)
+            activity.layOutSheet()
+            assertFittedRows(list)
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `the no provider recovery message fits`() {
+        access = ContentAccess.UNAVAILABLE
+        val controller = start()
+        val activity = controller.get()
+        activity.list().performItemClick(activity.list().adapter.getView(0, null, activity.list()), 0, 0)
+        assertDialogFits(screen, activity)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `the permission recovery message fits`() {
+        val controller = start()
+        val activity = controller.get()
+        activity.list().performItemClick(activity.list().adapter.getView(0, null, activity.list()), 0, 0)
+        val request = checkNotNull(shadowOf(activity).lastRequestedPermission)
+        activity.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, intArrayOf(android.content.pm.PackageManager.PERMISSION_DENIED))
+        activity.layOutSheet()
+        assertFittedRows(activity.list())
+        assertDialogFits(screen, activity)
+        controller.pause().stop().destroy()
+    }
+}

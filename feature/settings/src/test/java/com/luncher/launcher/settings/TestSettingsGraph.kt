@@ -22,6 +22,10 @@ import com.luncher.domain.apps.InstalledApps
 import com.luncher.domain.apps.PreparedTileImages
 import com.luncher.domain.apps.TileDrawing
 import com.luncher.domain.appearance.SAMPLE_WALLPAPER
+import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeTvContent
+import com.luncher.domain.content.TvContent
 import com.luncher.domain.jobs.ManualJobs
 import com.luncher.domain.pictures.FakeFolderPictures
 import com.luncher.domain.pictures.FakePictureImages
@@ -50,6 +54,8 @@ open class TestSettingsGraph(
     override val installedApps: InstalledApps = FakeInstalledApps()
     override val appArrangements: AppArrangements = FakeAppArrangements()
     override val appCustomizations: AppCustomizations = FakeAppCustomizations()
+    override val tvContent: TvContent = FakeTvContent()
+    override val contentSettings: ContentSettings = FakeContentSettings()
 
     /** An app's own image: a [sample] of its own colors, by its package. */
     override val appBanners = FakeAppImages { app, _, width, height -> sample(app.launchable.packageName, width, height) }

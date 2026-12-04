@@ -96,18 +96,33 @@
                 android:stateListAnimator="@animator/home_settings_press" />
         </com.luncher.launcher.home.TopBarView>
 
-        <!-- Tiles may zoom past the padding, and scroll through it up to the top bar. -->
-        <com.luncher.launcher.home.AppTilesView
-            android:id="@+id/home_apps"
+        <!-- The grid keeps this whole viewport's height and its own scrolling. Optional content
+             follows it, never replacing or flattening its tiles into app carousels. -->
+        <com.luncher.launcher.home.HomeBody
+            android:id="@+id/home_body"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:paddingLeft="@dimen/screen_padding_horizontal"
-            android:paddingTop="@dimen/home_tiles_padding_top"
-            android:paddingRight="@dimen/screen_padding_horizontal"
-            android:paddingBottom="@dimen/home_padding_vertical" />
+            android:layout_weight="1">
+
+            <com.luncher.launcher.home.AppTilesView
+                android:id="@+id/home_apps"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingLeft="@dimen/screen_padding_horizontal"
+                android:paddingTop="@dimen/home_tiles_padding_top"
+                android:paddingRight="@dimen/screen_padding_horizontal"
+                android:paddingBottom="@dimen/home_padding_vertical" />
+
+            <LinearLayout
+                android:id="@+id/home_content_rows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:orientation="vertical" />
+        </com.luncher.launcher.home.HomeBody>
     </LinearLayout>
 
     <com.luncher.launcher.home.OutlinedTextView

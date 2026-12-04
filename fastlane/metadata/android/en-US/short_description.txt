@@ -1,1 +1,1 @@
-A zero-permission, lightweight, customizable TV launcher that starts instantly.
+A lightweight TV launcher with optional Watch Next and app channels.

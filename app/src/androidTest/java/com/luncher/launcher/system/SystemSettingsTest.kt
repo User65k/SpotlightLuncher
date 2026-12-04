@@ -63,6 +63,7 @@ class SystemSettingsTest {
 
         device.pressDPadDown()      // past Hide apps
         device.pressDPadDown()      // and Appearance
+        device.pressDPadDown()      // and TV content
         device.pressDPadCenter()
 
         sayingWhetherItCrashed(settings, startedAt) {

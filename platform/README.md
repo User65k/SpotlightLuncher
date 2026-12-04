@@ -32,6 +32,11 @@ platform/
     │   │   │   └── FilePreparedTiles.kt             PreparedTiles<Bitmap>: each tile's picture of the library drawn from its working copy in a job, kept in filesDir with its shape, read on the main thread
     │   │   ├── clock/
     │   │   │   └── AndroidClock.kt                  Clock on the system time, settings and time broadcasts
+    │   │   ├── content/
+    │   │   │   ├── TvProviderContent.kt             TvContent: searchable, browsable Watch Next and preview listings, read only in a cancellable job
+    │   │   │   ├── PreferencesContentSettings.kt    ContentSettings: separate opt-ins, source filters and Watch Next types
+    │   │   │   ├── UriContentArtwork.kt             ContentArtwork<Bitmap>: one bounded local or remote image per job, with a bounded memory cache
+    │   │   │   └── AndroidContentLauncher.kt        ContentLauncher: a fresh VIEW intent restricted to the publishing package
     │   │   ├── images/
     │   │   │   └── PixelFiles.kt                    the image caches', the kept wallpaper's and the prepared tiles' file format: a header, then the pixels of one image or a few, compressed
     │   │   ├── pictures/
@@ -137,6 +142,115 @@ through `outside/`, and its job never waits on that app for good
   wait and its clock stands still, and the time another app takes passes when the test says. In
   the tests, `AnotherApp` is another app's provider; it serves files, as Robolectric's pipes are
   files too, which a reader that catches up finds ended.
+
+## Optional TV content
+
+The public adapters are in `com.luncher.launcher.content`. `AppGraph` creates
+`TvProviderContent(context, outsideCalls)`, `PreferencesContentSettings(context)`,
+`UriContentArtwork(context, outsideCalls)` and `AndroidContentLauncher(context)`. Both adapters
+that wait take the same process-wide `OutsideCalls` as the picture library. Their ports and
+models are in `:domain`'s `content/`; consumers submit reads and one artwork load at a time through
+`Jobs`, with their request's cancellation predicate. Construction starts no work. Neither feed is
+enabled by default, and these adapters create no service and write nothing to the TV provider.
+
+### Listings and access
+
+`TvProviderContent` supports API 26 and later. Earlier devices report `UNSUPPORTED`; a missing
+provider reports `UNAVAILABLE`. Reading other apps' searchable listings needs the dangerous
+`android.permission.READ_TV_LISTINGS` permission, declared and requested by `:app`; becoming the
+default HOME app does **not** grant it. Without the grant, access reports `PERMISSION_REQUIRED`
+and no query runs. Even with it, an ordinary launcher cannot see other apps' non-searchable rows.
+Empty results can therefore be legitimate: these are published listings, not a way to read an
+app's private catalog or viewing history.
+
+The adapter reads only Watch Next, channels of `TYPE_PREVIEW`, and preview programs belonging to
+those channels' publishing package. All three are filtered locally for `searchable = 1` and
+`browsable = 1`. Queries send no selection, selection arguments or sort order: AOSP rejects SQL
+selection from non-privileged readers. Missing or malformed required fields are skipped;
+optional timing and weight fields default safely. Each table is scanned at most 2,000 rows, with
+at most 200 Watch Next cards, 60 channels, 40 programs per channel and 600 preview programs in
+all. Domain rules decide which of those to show and their order. The projections use the
+standard API 26 [TvContract columns](https://android.googlesource.com/platform/frameworks/base/+/android-8.0.0_r1/media/java/android/media/tv/TvContract.java),
+including program `browsable`, playback position, duration, Watch Next type and engagement time,
+and preview channel id and weight. AOSP's [provider projection maps](https://android.googlesource.com/platform/packages/providers/TvProvider/+/refs/heads/main/src/com/android/providers/tv/TvProvider.java)
+expose them to ordinary readers. `browsable` requires system privilege to **write**, not to read
+on a visible row. No private schema-discovery call or system-only write API is used; an OEM's
+missing/null required field is still treated as unusable, never as permission to show a row.
+
+A read on the main thread does nothing. A job gives up after five seconds in total, or within a
+short wait slice of cancellation. `OutsideCalls` wraps the **whole traversal and cursor close**,
+not just the initial query, since moving a remote cursor can block too. A cancelled read signals
+the provider; even sending that cancellation is bounded through `OutsideCalls`, since Binder
+cancellation can block. An uncooperative provider retains only its bounded outside thread, not
+the Jobs thread, and the cursor closes when it eventually returns. A failed read reports
+`UNAVAILABLE`. Retry and the result of a permission request must call `TvContent.refresh()` on
+main before checking access again: it clears the transient failure, reevaluates provider/grant
+availability, and reconciles the observers without querying. Observers for the three tables are
+registered with the first listener, removed with the last, and attached by `refresh` after a
+grant even if screens kept their existing listeners. A revoked grant detaches them at refresh.
+Refreshes, provider notifications and availability changes from reads share coalesced listener
+notifications on main. A failed read therefore tells an already-open settings screen to show
+Retry; a successful read tells it when access recovers. Unchanged read results do not notify.
+A worker posts only a generation-guarded delivery to main, where listener and pending-notification
+state are owned: a read begun before refresh cannot restore an old failure, and a queued result
+superseded by refresh or a newer read cannot deliver a stale notification. Unavailable or
+permission-refused providers are safe to observe. Only `read`, in a consumer job, queries the
+provider.
+
+### Settings and opening a card
+
+`PreferencesContentSettings` is a main-thread, process-wide adapter like the appearance store.
+It keeps booleans and sets in the private `content` preferences file: `watch_next_enabled`,
+`channels_enabled`, `disabled_watch_next_sources`, `disabled_channel_sources`, and
+`watch_next_types` (enum names, not ordinals). Missing or incorrectly typed values use that
+field's default; unknown type names are ignored, and an empty type set stays empty. Saves copy
+the input sets, use `apply`, and notify each listener once only if the typed value changed.
+
+`AndroidContentLauncher` parses a card's untrusted intent URI, then rebuilds an `ACTION_VIEW`
+intent confined to its publisher. A supplied package or component pointing outside that owner,
+or any selector, is refused rather than retargeted. A same-owner explicit activity is preserved
+only if PackageManager reports it enabled, exported and belonging to an enabled app; an
+invisible, missing or forbidden target fails without an implicit fallback. Explicit VIEW intents
+may identify content only through extras, without a data URI. Other launches need a data URI;
+file and executable/intent-like schemes remain refused even with a valid explicit target.
+
+Data and MIME type survive. Bounded app-defined scalar extras (strings, booleans, byte/short/char,
+int/long and finite float/double) are copied by their actual type: at most 64 extras, keys at most
+256 characters and strings at most 4,096. Framework/browser control extras (`android.*`,
+`com.android.*`, `browser_fallback_url`) are dropped to avoid routing overrides or origin
+spoofing, except the standard `android.intent.extra.START_PLAYBACK` boolean, which TV deep links
+use to request playback. A non-boolean value for that key is dropped too. Complex objects,
+arrays, nested intents/Bundles, categories, ClipData and every
+supplied flag are never forwarded. The only launch flag is `FLAG_ACTIVITY_NEW_TASK`, with no
+URI grants. App-defined scalar values are still the publishing activity's to interpret, never
+instructions Luncher executes. Android enforces activity permissions, and a missing or
+forbidden target returns false.
+
+### Artwork
+
+`UriContentArtwork` accepts `content:` and `android.resource:` streams, or HTTP(S) under the
+app's network security policy (`:app` declares `INTERNET`). No `file:` or other schemes, URL
+credentials, HTTPS-to-HTTP redirects, prefetch, disk cache, cookies added by the adapter, or URL
+logging. A cached image can be returned on main; a cache miss there does no I/O. The in-memory
+LRU holds at most 8 MiB, keyed by URI and display size. Eviction does not recycle an image a view
+may still show; consumers must not recycle a returned image while it is shared.
+
+Each load is limited to ten seconds total, 2.5 seconds per connect/read, three redirects, 4 MiB
+of encoded bytes, a 20-megapixel source (no side over 16,384 px), and a requested output of at
+most 1,048,576 pixels (no side over 2,048 px). Actual streamed bytes are bounded even when the
+server lies about its length. Redirects are checked again before each connection. Opens, full
+reads, DNS and decode run inside one shared outside call so a stalled source cannot hold the
+single Jobs thread indefinitely. Cancellation stops waiting promptly, drops late results and
+stops the worker's next read; the connection's own timeouts still apply after the job leaves.
+
+Encoded bytes live only for that load. The picture library's structural `isWhole` checks run on
+those bytes before decoding, guarding old decoders against damaged PNGs without making a file.
+Bounds are read first, then `BitmapFactory.inSampleSize` bounds decoded dimensions and pixels
+before allocation. A stoppable stream cancels decoding at its next read. The result is drawn
+into an ARGB_8888 bitmap at the requested display size, preserving aspect ratio with transparent
+bars; the intermediate bitmap is recycled. Invalid sources and failures return null. These
+listings' small images do not use the picture library's file-based orientation or working-copy
+pipeline, and leave no files to accumulate.
 
 ## Pictures
 
@@ -262,5 +376,6 @@ it can read.
 
 | Element | Reason (don't remove without replacing it) |
 |---|---|
+| `<queries>` for the `android.media.tv` provider | Package visibility (targetSdk 30+): lets `TvProviderContent.access` check whether the optional TV provider exists without a query on the main thread. It grants no listing access; permissions stay in `:app`. |
 | `<queries>` for `MAIN`+`LEANBACK_LAUNCHER` | Package visibility (targetSdk 30+): without it `PackageManagerInstalledApps` can't see other apps. Only TV apps: Luncher lists and draws nothing else, and starting an app needs no visibility, so a query for phone apps (`MAIN`+`LAUNCHER`) would only widen what it can see. |
 | `<queries>` for `APPLICATION_DETAILS_SETTINGS` with a `package:` Uri | Package visibility (targetSdk 30+): `PackageManagerAppInfoScreen` must see the settings app that shows an app's page, else App info would be dimmed though the page exists. On the emulators that app runs as the system, which every app can see anyway, but a TV's own settings app needn't; starting the page needs no visibility. |

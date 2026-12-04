@@ -37,6 +37,9 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
     private val pixelsPerDp = resources.displayMetrics.density
     private val scroller = Scroller(context)
 
+    /** Optional content below the grid; null keeps every existing edge unchanged. */
+    var belowGrid: ((View) -> View?)? = null
+
     /** What every tile draws with: give it to each new tile. */
     val paints = TilePaints(context)
 
@@ -196,7 +199,15 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
         val current = childCount == layoutTileCount && tileGeometry == layoutGeometry
         if (arrow != null && index >= 0 && current) {
             // The focused tile itself where the focus stays, which moves nothing.
-            tileFocus.toward(index, arrow)?.let { return getChildAt(it) }
+            tileFocus.toward(index, arrow)?.let {
+                if (arrow == Direction.DOWN && it == index && (focused as? AppTileView)?.held != true) {
+                    belowGrid?.invoke(focused)?.let { next ->
+                        tileFocus.forget()
+                        return next
+                    }
+                }
+                return getChildAt(it)
+            }
         }
         return super.focusSearch(focused, direction)
     }
@@ -219,6 +230,14 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
         origin[0] = placeInWindow[0] - l
         origin[1] = placeInWindow[1] - t
         // Scrolling moves the tiles without drawing them again.
+        placesChanged()
+    }
+
+    /** An ancestor scrolled: both the frost and a menu/picker must use the tile's new window place. */
+    fun windowMoved() {
+        getLocationInWindow(placeInWindow)
+        origin[0] = placeInWindow[0] - scrollX
+        origin[1] = placeInWindow[1] - scrollY
         placesChanged()
     }
 

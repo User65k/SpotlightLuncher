@@ -109,6 +109,10 @@ outside a broken Back looks the same as a working one.
   Robolectric also starts in touch mode, where a list selects nothing:
   leave it with `InstrumentationRegistry.getInstrumentation().setInTouchMode(false)`, or
   `requestFocusFromTouch()` on the list.
+  Advancing its clock also doesn't draw a scrolling frame: after `idleFor`, call a custom
+  scrolling view's `computeScroll()` (`HomeActivityTest`, `HomeContentLayoutTest`). A test of
+  work triggered by scrolling must also deliver the view tree's scroll notification, as
+  `HomeContentTest` does, before running the queued jobs.
 
 ## Screenshot tests
 

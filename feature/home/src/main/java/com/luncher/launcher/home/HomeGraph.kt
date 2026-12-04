@@ -10,6 +10,11 @@ import com.luncher.domain.apps.AppInfoScreen
 import com.luncher.domain.apps.InstalledApps
 import com.luncher.domain.apps.PreparedTileImages
 import com.luncher.domain.clock.Clock
+import com.luncher.domain.content.ContentArtwork
+import com.luncher.domain.content.ContentLauncher
+import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.TvContent
+import com.luncher.domain.jobs.Jobs
 import com.luncher.domain.wallpaper.Wallpaper
 
 /**
@@ -25,6 +30,9 @@ interface HomeGraph {
 
     val appImages: AppImages<Bitmap>
 
+    /** Uncached app-owned images for content placeholders, so their size never replaces the grid's cache. */
+    val appBanners: AppImages<Bitmap>
+
     /** The pictures of the library the tiles show, prepared ahead and read: one for the process. */
     val preparedTileImages: PreparedTileImages<Bitmap>
 
@@ -33,6 +41,12 @@ interface HomeGraph {
 
     val clock: Clock
     val appearanceSettings: AppearanceSettings
+
+    val contentSettings: ContentSettings
+    val tvContent: TvContent
+    val contentArtwork: ContentArtwork<Bitmap>
+    val contentLauncher: ContentLauncher
+    val jobs: Jobs
 
     /** The wallpaper, kept drawn at the screen's size: one for the process. */
     val wallpaper: Wallpaper<Bitmap>

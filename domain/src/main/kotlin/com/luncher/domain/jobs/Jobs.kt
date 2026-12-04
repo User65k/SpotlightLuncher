@@ -27,6 +27,12 @@ object JobPriority {
     /** Writing the tiles' images for the next start: after anything a screen waits for. */
     const val BANNER_CACHE = 0
 
+    /** Visible content posters: after work the user is waiting for, one image per job. */
+    const val CONTENT_ARTWORK = 0
+
+    /** Published TV listings: optional home content, below picture editors and wallpaper jobs. */
+    const val CONTENT = 1
+
     /** Add from folder's previews of the pictures not selected, drawn ahead in case they're selected next. */
     const val PICTURE_PREFETCH = 1
 

@@ -16,12 +16,16 @@ import com.luncher.domain.layout.topBarLayout
  * in the order the layout file gives, since they replace both.
  *
  * Left and Right move the focus only among the bar's own items, in the order the layout gives
- * them, and do nothing at its ends; Up and Down are Android's search, Down to the tiles.
+ * them, and do nothing at its ends. Up and Down use Android's search, with [below] keeping Down
+ * in the grid when optional content is present, or reaching its first card when no apps show.
  */
 internal class TopBarView(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
 
     private lateinit var clock: ClockView
     private lateinit var settings: View
+
+    /** Constrains Android's proposed Down target when the body has optional content. */
+    var below: ((View?) -> View?)? = null
 
     /** From the home screen's appearance; a different one moves the items, compared with `==`. */
     var appearance: TopBarAppearance = TopBarAppearance()
@@ -52,6 +56,10 @@ internal class TopBarView(context: Context, attrs: AttributeSet?) : LinearLayout
     // Android's own search would go on to the nearest tile that way, below the bar: from the
     // settings entry at the right, the one a pixel left of its right edge on a 1080p TV.
     override fun focusSearch(focused: View, direction: Int): View? {
+        if (direction == FOCUS_DOWN) {
+            val next = super.focusSearch(focused, direction)
+            return below?.invoke(next) ?: next
+        }
         if (direction != FOCUS_LEFT && direction != FOCUS_RIGHT) return super.focusSearch(focused, direction)
         return FocusFinder.getInstance().findNextFocus(this, focused, direction) ?: focused
     }

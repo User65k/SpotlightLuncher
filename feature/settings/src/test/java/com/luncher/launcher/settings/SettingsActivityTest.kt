@@ -43,8 +43,8 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `lists hiding apps, the appearance and the pictures, then the system settings`() {
-        assertEquals(listOf("Hide apps", "Appearance", "System settings"), start().titles().map { it.text.toString() })
+    fun `lists hiding apps, appearance and TV content, then the system settings`() {
+        assertEquals(listOf("Hide apps", "Appearance", "TV content", "System settings"), start().titles().map { it.text.toString() })
     }
 
     @Test
@@ -52,7 +52,7 @@ class SettingsActivityTest {
         val entries = start().entries()
 
         val gaps = entries.zipWithNext { above, below -> below.top - above.bottom }
-        assertEquals(listOf(0, 0), gaps)
+        assertEquals(listOf(0, 0, 0), gaps)
     }
 
     @Test
@@ -69,7 +69,7 @@ class SettingsActivityTest {
         controller.configurationChange().visible()   // Robolectric shows the new window only when told
 
         val activity = controller.get()
-        assertEquals(listOf("Hide apps", "Appearance", "System settings"), activity.titles().map { it.text.toString() })
+        assertEquals(listOf("Hide apps", "Appearance", "TV content", "System settings"), activity.titles().map { it.text.toString() })
         assertTrue(activity.entries().first().isFocused)
     }
 
@@ -108,6 +108,18 @@ class SettingsActivityTest {
         assertEquals(1f, activity.window.attributes.alpha)
     }
 
+    @Test
+    fun `OK on TV content opens its side sheet without closing the settings panel`() {
+        val activity = start()
+
+        activity.entries()[2].requestFocus()
+        activity.press(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        assertEquals(ContentSourcesActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
+        assertEquals(1f, activity.window.attributes.alpha)
+        assertFalse(activity.isFinishing)
+    }
+
     // Luncher's short fade, not what the dialog theme leaves to Android (none on Android 16).
     @Test
     fun `the panel comes and goes with a short fade of Luncher's own`() {
@@ -118,7 +130,7 @@ class SettingsActivityTest {
     fun `OK on the system settings opens them in a task of their own`() {
         val activity = start()
 
-        activity.entries()[2].requestFocus()
+        activity.entries().last().requestFocus()
         activity.press(KeyEvent.KEYCODE_DPAD_CENTER)
 
         val intent = shadowOf(activity).nextStartedActivity
@@ -132,7 +144,7 @@ class SettingsActivityTest {
         // Nothing handles ACTION_SETTINGS here, so starting it now throws, as on such a device.
         shadowOf(activity.application).checkActivities(true)
 
-        activity.entries()[2].requestFocus()
+        activity.entries().last().requestFocus()
         activity.press(KeyEvent.KEYCODE_DPAD_CENTER)
 
         assertNull(shadowOf(activity).nextStartedActivity)

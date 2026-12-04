@@ -29,6 +29,14 @@ import com.luncher.domain.apps.PreparedTileImages
 import com.luncher.domain.apps.PreparedTiles
 import com.luncher.domain.clock.Clock
 import com.luncher.domain.clock.FakeClock
+import com.luncher.domain.content.ContentArtwork
+import com.luncher.domain.content.ContentLauncher
+import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.TvContent
+import com.luncher.domain.content.FakeContentArtwork
+import com.luncher.domain.content.FakeContentLauncher
+import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.jobs.ManualJobs
 import com.luncher.domain.pictures.FakePictureImages
 import com.luncher.domain.pictures.FakePreparedPictures
@@ -68,6 +76,7 @@ open class TestHomeGraph(context: Context) : HomeGraph {
     override val appCustomizations: AppCustomizations = FakeAppCustomizations()
 
     override val appImages: AppImages<Bitmap> by lazy { BannerImages(context) }
+    override val appBanners: AppImages<Bitmap> by lazy { BannerImages(context) }
 
     /** What [preparedTileImages] prepares the tiles' pictures' copies with: every one prepared, unless a test says otherwise. */
     open val preparedPictures: PreparedPictures = FakePreparedPictures()
@@ -84,6 +93,10 @@ open class TestHomeGraph(context: Context) : HomeGraph {
     override val appInfoScreen: AppInfoScreen = FakeAppInfoScreen()
     override val clock: Clock = FakeClock()
     override val appearanceSettings: AppearanceSettings = FakeAppearanceSettings(Appearance(topLeftTiles))
+    override val contentSettings: ContentSettings = FakeContentSettings()
+    override val tvContent: TvContent = FakeTvContent()
+    override val contentArtwork: ContentArtwork<Bitmap> = FakeContentArtwork<Bitmap>()
+    override val contentLauncher: ContentLauncher = FakeContentLauncher()
 
     /** How [wallpaper] draws a picture; the screenshots give the real drawing. */
     open val pictureImages: PictureImages<Bitmap> = FakePictureImages(::wallpaper)
@@ -92,7 +105,7 @@ open class TestHomeGraph(context: Context) : HomeGraph {
     open val storedWallpaper = FakeStoredWallpaper<Bitmap>()
 
     /** A wallpaper not drawn yet is drawn when a test runs these, and shown when it runs the main looper. */
-    open val jobs = ManualJobs()
+    override val jobs = ManualJobs()
 
     // Made on first use, from what a test's subclass gives.
     override val wallpaper by lazy {

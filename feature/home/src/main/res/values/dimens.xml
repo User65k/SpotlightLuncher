@@ -30,4 +30,10 @@
     <dimen name="home_menu_entry_padding">16dp</dimen>
     <dimen name="home_menu_icon_gap">16dp</dimen>
     <dimen name="home_menu_gap">12dp</dimen>
+    <!-- Optional content below the app grid: landscape artwork, space between cards, a frame,
+         and room above the cards for their 1.15 focus zoom (the bottom uses home_padding_vertical). -->
+    <dimen name="home_content_card_width">160dp</dimen>
+    <dimen name="home_content_gap">32dp</dimen>
+    <dimen name="home_content_frame">2dp</dimen>
+    <dimen name="home_content_zoom_room">24dp</dimen>
 </resources>

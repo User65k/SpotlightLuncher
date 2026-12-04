@@ -13,6 +13,9 @@ sealed interface SettingsEntry {
     /** Opens the editor of the home screen's appearance. */
     data object Appearance : SettingsEntry
 
+    /** Chooses whether published TV content shows, and which types and app sources may appear. */
+    data object Content : SettingsEntry
+
     /** Opens the device's own settings app. */
     data object SystemSettings : SettingsEntry
 }

@@ -51,10 +51,17 @@ class OutsideCalls(
     /**
      * [call]'s answer, made on a thread of its own and waited for here at most [waitMs] ms; what
      * [call] throws is thrown here. Else [OutsideCallEnded]: [stop] was set, the time passed, or
-     * too many threads were alive; and then an answer that comes later goes to [close].
+     * too many threads were alive; and then an answer that comes later goes to [close]. A job
+     * with only a cancellation predicate supplies [stopped], checked at least every 50 ms.
      */
-    internal fun <T> call(stop: Stop, waitMs: Long, close: (T) -> Unit, call: () -> T): T {
-        if (stop.isStopped) throw OutsideCallEnded(Reason.STOPPED)
+    internal fun <T> call(
+        stop: Stop,
+        waitMs: Long,
+        close: (T) -> Unit,
+        stopped: (() -> Boolean)? = null,
+        call: () -> T,
+    ): T {
+        if (stop.isStopped || stopped?.invoke() == true) throw OutsideCallEnded(Reason.STOPPED)
         if (alive.incrementAndGet() > most) {
             alive.decrementAndGet()
             throw OutsideCallEnded(Reason.TOO_MANY)
@@ -75,7 +82,7 @@ class OutsideCalls(
         }
         val unregister = stop.whenStopped(answer::wake)
         try {
-            return answer.await(stop, waitMs)
+            return answer.await(stop, waitMs, stopped)
         } finally {
             unregister()
         }
@@ -105,14 +112,17 @@ class OutsideCalls(
         fun wake() = lock.withLock { changed.signalAll() }
 
         /** On the caller's thread. */
-        fun await(stop: Stop, waitMs: Long): T {
+        fun await(stop: Stop, waitMs: Long, stopped: (() -> Boolean)?): T {
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs)
             lock.withLock {
                 while (true) {
                     result?.let { return it.getOrThrow() }
+                    // A job's predicate has no wake callback. Look again in short slices, even
+                    // while a provider is stuck moving its cursor or opening a connection.
+                    val cancelled = stop.isStopped || stopped?.invoke() == true
                     val remaining = deadline - System.nanoTime()
                     val reason = when {
-                        stop.isStopped -> Reason.STOPPED
+                        cancelled -> Reason.STOPPED
                         remaining <= 0 -> Reason.NO_ANSWER
                         else -> null
                     }
@@ -120,7 +130,7 @@ class OutsideCalls(
                         left = true
                         throw OutsideCallEnded(reason)
                     }
-                    changed.awaitNanos(remaining)
+                    changed.awaitNanos(if (stopped == null) remaining else minOf(remaining, TimeUnit.MILLISECONDS.toNanos(50)))
                 }
             }
         }

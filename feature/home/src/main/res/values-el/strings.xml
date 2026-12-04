@@ -23,4 +23,7 @@
     <string name="home_tile_images_screen_changed">Προσαρμογή των banner πλακιδίων σε αυτή την οθόνη…</string>
     <string name="home_tile_images_outdated">Ενημέρωση των banner πλακιδίων…</string>
     <string name="home_tile_images_saving">Επεξεργασία banner πλακιδίου…</string>
+    <string name="home_content_watch_next">Επόμενα για προβολή</string>
+    <string name="home_content_description">\u2068<xliff:g id="title" example="Επεισόδιο 2">%1$s</xliff:g>\u2069 · \u2068<xliff:g id="source" example="Ταινίες">%2$s</xliff:g>\u2069</string>
+    <string name="home_content_unavailable">Αυτό το περιεχόμενο δεν μπορεί να ανοίξει</string>
 </resources>

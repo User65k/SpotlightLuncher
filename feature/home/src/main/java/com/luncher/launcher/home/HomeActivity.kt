@@ -57,6 +57,8 @@ class HomeActivity : Activity() {
     private val appInfoScreen by lazy { graph.appInfoScreen }
     private val clock by lazy { graph.clock }
     private val appearanceSettings by lazy { graph.appearanceSettings }
+    private lateinit var body: HomeBody
+    private lateinit var content: HomeContent
     private lateinit var topBar: TopBarView
     private lateinit var tiles: AppTilesView
     private lateinit var clockView: ClockView
@@ -130,6 +132,11 @@ class HomeActivity : Activity() {
         clockView = findViewById(R.id.home_clock)
         settingsEntry = findViewById(R.id.home_settings)
         settingsEntry.setOnClickListener { openSettings() }
+        body = findViewById(R.id.home_body)
+        body.scrolled = { scroll -> empty.visibility = if (shown?.isEmpty() == true && scroll == 0) View.VISIBLE else View.GONE }
+        content = HomeContent(body, findViewById(R.id.home_content_rows), settingsEntry, graph)
+        tiles.belowGrid = { from -> if (move.active) null else body.leaveGrid(from) }
+        topBar.below = body::belowTopBar
         wallpaper = HomeWallpaper(this, graph.wallpaper, ::showOnPicture) { tiles.frost = it }
         working = HomeWorking(this, graph.wallpaper, tileImages)
         move = MoveMode(
@@ -161,6 +168,7 @@ class HomeActivity : Activity() {
     // read. Moving an app ended as it stopped.
     override fun onResume() {
         super.onResume()
+        content.resume()
         window.decorView.postDelayed(ownAnimations, OWN_ANIMATIONS_AFTER)
     }
 
@@ -176,12 +184,14 @@ class HomeActivity : Activity() {
         customizations.addListener(showAppChanges)
         installedApps.addListener(showAppChanges)
         refresh()
+        content.start()
     }
 
     override fun onStop() {
         super.onStop()
         // Leaving the home screen (another app, the screen off) closes the menu, or the rename
         // dialog, and ends moving.
+        content.stop()
         menu?.dismiss()
         renameDialog?.dismiss()
         move.end()
@@ -213,6 +223,7 @@ class HomeActivity : Activity() {
     private fun refresh() {
         val arranged = homeApps(installedApps.tvApps(), packageName, arrangements.read(), customizations.read(), Locale.getDefault())
         this.arranged = arranged
+        content.apps(arranged)
         // Unchanged, as on most returns to the home screen: keep the tiles, their images and focus.
         if (arranged.shown != shown) show(arranged.shown)
         showWhyEmpty(arranged)
@@ -255,6 +266,7 @@ class HomeActivity : Activity() {
         shownTheme = theme
         val roles = colorRoles(theme)
         tiles.accent = roles.homeAccent
+        content.accent(roles.homeAccent)
         settingsEntry.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -352,6 +364,7 @@ class HomeActivity : Activity() {
     private fun movingEnded(arranged: ArrangedApps) {
         this.arranged = arranged
         shown = arranged.shown
+        content.apps(arranged)
         if (appsChangedWhileMoving) {
             appsChangedWhileMoving = false
             refresh()
@@ -366,7 +379,7 @@ class HomeActivity : Activity() {
         val focused = focusedTile?.app?.launchable
         val focusedIndex = focusedTile?.let { tiles.indexOfChild(it) } ?: 0
         // Focus in the top bar (on the settings entry) stays there; the tiles don't take it.
-        val topBarFocused = topBar.hasFocus()
+        val outsideGridFocused = topBar.hasFocus() || body.contentHasFocus
         // Apps still there keep their tile and its image: installing one app draws one banner. A
         // renamed app is another HomeApp, so its tile is made again, with its new name.
         val kept = (0 until tiles.childCount).map { tiles.getChildAt(it) as AppTileView }.associateBy { it.app }
@@ -383,7 +396,7 @@ class HomeActivity : Activity() {
         // The focused app gone (hidden, uninstalled): the tile now in its place, or the last one;
         // without tiles, the settings entry.
         val index = apps.indexOfFirst { it.launchable == focused }.takeIf { it >= 0 } ?: focusedIndex.coerceAtMost(apps.size - 1)
-        if (!topBarFocused) (tiles.getChildAt(index) ?: settingsEntry).requestFocus()
+        if (!outsideGridFocused) (tiles.getChildAt(index) ?: settingsEntry).requestFocus()
     }
 
     /** Without tiles, says why: nothing installed, or everything hidden (and where to show apps again). */
@@ -397,7 +410,7 @@ class HomeActivity : Activity() {
         } else {
             getString(R.string.home_all_hidden, getString(SettingsR.string.settings_title), getString(SettingsR.string.settings_hide_apps))
         }
-        empty.visibility = View.VISIBLE
+        empty.visibility = if (body.scrollY == 0) View.VISIBLE else View.GONE
     }
 
     private fun open(app: HomeApp) {

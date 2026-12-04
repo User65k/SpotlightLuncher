@@ -119,7 +119,33 @@ domain/src/
 ```
 
 Packages are by topic (`appearance/`, `apps/`, `arrange/`, `clock/`, `jobs/`, `layout/`,
-`pictures/`, `settings/`, `wallpaper/`), each holding the models, rules and ports of that topic.
+`pictures/`, `settings/`, `wallpaper/`, `content/`), each holding the models, rules and ports of that topic.
+
+## Published TV content
+
+`content/` holds the immutable `ContentCatalog`, channels and programs, the TV-listings access
+state, and ports for listings (`TvContent`), URI artwork (`ContentArtwork`), safe playback
+launches (`ContentLauncher`) and the user's controls (`ContentSettings`). Listings and artwork
+are slow reads in jobs, with a cancellation predicate. `TvContent.refresh` rechecks access after
+a permission change or an explicit retry and notifies listeners on main, even when the access
+state is unchanged. Android is watched only while there are listeners.
+
+`ContentPreferences` keeps two independent, default-off opt-ins: Watch Next and app channels.
+Source filters are per-package exclusions, independent for the two streams. New sources are
+included when a stream is enabled; Watch Next's four type filters are independent too. None of
+these controls writes another app's content or changes the stock launcher's configuration.
+
+`contentRows` applies those controls, excludes hidden source apps and Luncher itself as told by
+the screen, rejects empty titles/actions and cross-owner channel cards, removes duplicates and
+omits empty rows. Watch Next comes first, most recently engaged first; channels follow by source
+name and id, their cards by descending published weight. At most 12 rows and 20 cards per row
+bound the rendered catalog. Models may hold more: the adapter also bounds what it reads.
+
+The shared fakes live in `src/testFixtures/…/content/`, with rule and fixture tests next to the
+other domain tests. The Android adapters and URI security rules belong to
+[`platform/`](../platform/README.md#optional-tv-content); the rows and their focus behavior to
+[`feature/home/`](../feature/home/README.md), their controls to
+[`feature/settings/`](../feature/settings/README.md).
 
 ## Writing models, rules and ports
 

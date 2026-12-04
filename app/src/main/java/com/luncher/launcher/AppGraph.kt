@@ -14,6 +14,10 @@ import com.luncher.domain.apps.InstalledApps
 import com.luncher.domain.apps.PreparedTileImages
 import com.luncher.domain.apps.PreparedTiles
 import com.luncher.domain.clock.Clock
+import com.luncher.domain.content.ContentArtwork
+import com.luncher.domain.content.ContentLauncher
+import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.TvContent
 import com.luncher.domain.jobs.Jobs
 import com.luncher.domain.pictures.FolderPictures
 import com.luncher.domain.pictures.PictureImages
@@ -31,6 +35,10 @@ import com.luncher.launcher.apps.PackageManagerInstalledApps
 import com.luncher.launcher.apps.PreferencesAppArrangements
 import com.luncher.launcher.apps.PreferencesAppCustomizations
 import com.luncher.launcher.clock.AndroidClock
+import com.luncher.launcher.content.AndroidContentLauncher
+import com.luncher.launcher.content.PreferencesContentSettings
+import com.luncher.launcher.content.TvProviderContent
+import com.luncher.launcher.content.UriContentArtwork
 import com.luncher.launcher.home.HomeGraph
 import com.luncher.launcher.jobs.BackgroundThreadJobs
 import com.luncher.launcher.outside.OutsideCalls
@@ -93,6 +101,14 @@ open class AppGraph(context: Context) : HomeGraph, SettingsGraph {
     protected val outsideCalls: OutsideCalls by lazy { OutsideCalls() }
 
     override val clock: Clock by lazy { AndroidClock(appContext) }
+
+    override val contentSettings: ContentSettings by lazy { PreferencesContentSettings(appContext) }
+
+    override val tvContent: TvContent by lazy { TvProviderContent(appContext, outsideCalls) }
+
+    override val contentArtwork: ContentArtwork<Bitmap> by lazy { UriContentArtwork(appContext, outsideCalls) }
+
+    override val contentLauncher: ContentLauncher by lazy { AndroidContentLauncher(appContext) }
 
     override val appearanceSettings: AppearanceSettings by lazy { PreferencesAppearanceSettings(appContext) }
 

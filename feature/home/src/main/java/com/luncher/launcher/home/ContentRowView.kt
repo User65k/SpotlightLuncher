@@ -1,0 +1,254 @@
+package com.luncher.launcher.home
+
+import android.animation.AnimatorInflater
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.net.Uri
+import android.os.Handler
+import android.text.TextUtils
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.Toast
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.ContentRow
+import com.luncher.domain.jobs.JobPriority
+import com.luncher.domain.jobs.LatestRequest
+import com.luncher.launcher.ui.color
+import com.luncher.launcher.ui.R as UiR
+
+/** A published-content carousel, never an app arrangement. Its arrows cannot wrap at the sides. */
+@SuppressLint("ViewConstructor") // Created from a published row, never inflated.
+internal class ContentRowView(
+    context: Context,
+    val row: ContentRow,
+    sources: Map<String, String>,
+    graph: HomeGraph,
+    handler: Handler,
+    adjacent: (Int, Int) -> View?,
+) : LinearLayout(context) {
+    private val strip = ContentStrip(context, adjacent)
+    val cards: List<ContentCardView> = row.programs.map { program ->
+        ContentCardView(context, program, sources[program.packageName] ?: program.packageName, graph, handler)
+    }
+
+    init {
+        tag = row.id
+        orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        val margin = resources.getDimensionPixelSize(UiR.dimen.screen_padding_horizontal)
+        addView(contentText(context, row.title, 20f).apply {
+            id = R.id.home_content_heading
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = margin
+            rightMargin = margin
+        })
+        for (card in cards) strip.addView(card)
+        addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    fun cardAt(index: Int): View? = cards.getOrNull(index.coerceIn(0, (cards.size - 1).coerceAtLeast(0)))
+}
+
+@SuppressLint("ViewConstructor") // Created only by ContentRowView.
+private class ContentStrip(context: Context, private val adjacent: (Int, Int) -> View?) : ViewGroup(context) {
+    private val gap = resources.getDimensionPixelSize(R.dimen.home_content_gap)
+    private val cardWidth = resources.getDimensionPixelSize(R.dimen.home_content_card_width)
+    private var end = 0
+
+    init {
+        val side = resources.getDimensionPixelSize(UiR.dimen.screen_padding_horizontal)
+        setPadding(side, resources.getDimensionPixelSize(R.dimen.home_content_zoom_room), side,
+            resources.getDimensionPixelSize(R.dimen.home_padding_vertical) + resources.getDimensionPixelSize(R.dimen.home_content_zoom_room))
+        clipToPadding = false
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val cardWidth = cardWidth.coerceAtMost((width - paddingLeft - paddingRight).coerceAtLeast(1))
+        var height = 0
+        for (i in 0 until childCount) {
+            val card = getChildAt(i)
+            card.measure(MeasureSpec.makeMeasureSpec(cardWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            height = maxOf(height, card.measuredHeight)
+        }
+        setMeasuredDimension(width, height + paddingTop + paddingBottom)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        var left = paddingLeft
+        for (i in 0 until childCount) {
+            val card = getChildAt(i)
+            card.layout(left, paddingTop, left + card.measuredWidth, paddingTop + card.measuredHeight)
+            left += card.measuredWidth + gap
+        }
+        end = (left - gap + paddingRight - width).coerceAtLeast(0)
+        scrollTo(scrollX.coerceIn(0, end), 0)
+        focusedChild?.let(::showCard)
+    }
+
+    override fun focusSearch(focused: View, direction: Int): View? {
+        val index = indexOfChild(focused)
+        if (index < 0) return super.focusSearch(focused, direction)
+        return when (direction) {
+            FOCUS_LEFT -> getChildAt(index - 1) ?: focused
+            FOCUS_RIGHT -> getChildAt(index + 1) ?: focused
+            FOCUS_UP, FOCUS_DOWN -> adjacent(direction, index) ?: focused
+            else -> super.focusSearch(focused, direction)
+        }
+    }
+
+    override fun requestChildFocus(child: View, focused: View) {
+        super.requestChildFocus(child, focused)
+        if (!isLayoutRequested) showCard(child)
+    }
+
+    private fun showCard(card: View) {
+        val target = when {
+            card.left - paddingLeft < scrollX -> card.left - paddingLeft
+            card.right + paddingRight > scrollX + width -> card.right + paddingRight - width
+            else -> scrollX
+        }
+        scrollTo(target.coerceIn(0, end), 0)
+    }
+
+    override fun generateDefaultLayoutParams(): LayoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+}
+
+/** Keeps bitmaps only while visible. One cancellable job loads one image, never a row of them. */
+@SuppressLint("ViewConstructor") // Created from a published program, never inflated.
+internal class ContentCardView(
+    context: Context,
+    val program: ContentProgram,
+    source: String,
+    private val graph: HomeGraph,
+    private val handler: Handler,
+) : LinearLayout(context) {
+    private val image = ImageView(context)
+    private val visibleBounds = Rect()
+    private var artwork: LatestRequest? = null
+    private var loading = false
+    private var requestedWidth = 0
+    private var requestedHeight = 0
+    private val requests = artworkRequests(program)
+    private var next = 0
+
+    init {
+        id = R.id.home_content_card
+        tag = "${program.packageName}:${program.id}"
+        orientation = VERTICAL
+        isFocusable = true
+        isFocusableInTouchMode = true
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        contentDescription = context.getString(R.string.home_content_description, program.title, source)
+        stateListAnimator = AnimatorInflater.loadStateListAnimator(context, R.animator.home_tile_focus)
+        val inset = resources.getDimensionPixelSize(R.dimen.home_content_frame)
+        setPadding(inset, inset, inset, inset)
+        image.id = R.id.home_content_artwork
+        image.scaleType = ImageView.ScaleType.CENTER_CROP
+        image.background = GradientDrawable().apply {
+            setColor(0x66333333)
+            cornerRadius = 8 * resources.displayMetrics.density
+        }
+        image.clipToOutline = true
+        addView(image, LayoutParams(LayoutParams.MATCH_PARENT, 1))
+        addView(contentText(context, program.title, 16f).apply { id = R.id.home_content_title },
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(contentText(context, source, 12f), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        for (i in 0 until childCount) getChildAt(i).importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        setOnClickListener {
+            if (!graph.contentLauncher.open(program)) {
+                Toast.makeText(context, R.string.home_content_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun accent(color: Int) {
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+                cornerRadius = 10 * resources.displayMetrics.density
+                setStroke(resources.getDimensionPixelSize(R.dimen.home_content_frame), color)
+            })
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Bounded artwork in pixels, including at unusual TV densities; no full-size posters kept.
+        image.layoutParams.height = ((MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight) * 9 / 16).coerceAtLeast(1)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    val artworkWidth: Int get() = image.width
+    val artworkHeight: Int get() = image.height
+
+    fun isOnScreen(): Boolean = isShown && width > 0 && getGlobalVisibleRect(visibleBounds)
+
+    fun showArtwork(placeholder: Bitmap?) {
+        if (loading && requestedWidth == artworkWidth && requestedHeight == artworkHeight) return
+        clearArtwork()
+        loading = true
+        requestedWidth = artworkWidth
+        requestedHeight = artworkHeight
+        image.setImageBitmap(placeholder)
+        next = 0
+        loadNext()
+    }
+
+    private fun loadNext() {
+        if (next >= requests.size) return
+        val uri = requests[next++]
+        val width = artworkWidth
+        val height = artworkHeight
+        val images = graph.contentArtwork
+        val request = artwork ?: LatestRequest(graph.jobs, JobPriority.CONTENT_ARTWORK) { handler.post(it) }.also { artwork = it }
+        request.load({ stopped -> images.load(uri, width, height, stopped) }) { bitmap ->
+            if (bitmap != null) {
+                image.setImageBitmap(bitmap)
+            }
+            // After a successful poster, don't replace it with a lower-quality remote thumbnail.
+            if (uri != program.posterUri || bitmap == null) loadNext()
+        }
+    }
+
+    fun clearArtwork() {
+        if (!loading) return
+        loading = false
+        artwork?.stop()
+        image.setImageDrawable(null)
+    }
+
+    private companion object {
+        val LOCAL_SCHEMES = setOf("content", "android.resource")
+        val REMOTE_SCHEMES = setOf("https", "http")
+
+        /** Plan once with the card, not on each scroll into view. Never retry a local thumbnail
+         * after the poster, nor ask the adapter for an unsupported file URI. */
+        fun artworkRequests(program: ContentProgram): List<String> {
+            val thumbnail = program.thumbnailUri?.takeIf { it.isNotBlank() }
+            val thumbnailScheme = thumbnail?.let { Uri.parse(it).scheme }
+            val poster = program.posterUri?.takeIf { it.isNotBlank() }
+            val posterScheme = poster?.let { Uri.parse(it).scheme }
+            val localThumbnail = thumbnail?.takeIf { thumbnailScheme in LOCAL_SCHEMES }
+            val remoteThumbnail = thumbnail?.takeIf { thumbnailScheme in REMOTE_SCHEMES }
+            val supportedPoster = poster?.takeIf { posterScheme in LOCAL_SCHEMES || posterScheme in REMOTE_SCHEMES }
+            return listOfNotNull(localThumbnail, supportedPoster?.takeUnless { it == localThumbnail },
+                remoteThumbnail?.takeUnless { it == supportedPoster })
+        }
+    }
+}
+
+private fun contentText(context: Context, value: String, size: Float) = OutlinedTextView(context, null).apply {
+    text = value
+    textSize = size
+    setTextColor(context.color(UiR.color.text_primary))
+    setSingleLine()
+    ellipsize = TextUtils.TruncateAt.END
+    includeFontPadding = false
+}

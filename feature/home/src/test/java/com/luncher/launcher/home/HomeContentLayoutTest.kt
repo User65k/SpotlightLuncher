@@ -1,0 +1,153 @@
+package com.luncher.launcher.home
+
+import android.graphics.RectF
+import android.os.Looper
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.luncher.domain.appearance.Appearance
+import com.luncher.domain.appearance.FakeAppearanceSettings
+import com.luncher.domain.appearance.VerticalAlignment
+import com.luncher.domain.apps.FakeInstalledApps
+import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.content.ContentAccess
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentPreferences
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeTvContent
+import com.luncher.domain.content.TvContent
+import com.luncher.domain.content.WatchNextType
+import com.luncher.domain.jobs.ManualJobs
+import com.luncher.launcher.testing.TV_SCREENS_IN_EVERY_LANGUAGE
+import com.luncher.launcher.testing.TvScreen
+import com.luncher.launcher.testing.assertApart
+import com.luncher.launcher.testing.assertInside
+import com.luncher.launcher.testing.assertZoomShown
+import com.luncher.launcher.testing.bounds
+import java.time.Duration
+import java.util.Locale
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Optional rows on every supported TV, language and text scale, with the original grid intact. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [33, Config.TARGET_SDK])
+class HomeContentLayoutTest(private val screen: TvScreen) {
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun screens() = TV_SCREENS_IN_EVERY_LANGUAGE.map { arrayOf<Any>(it) }
+    }
+
+    private val locale = Locale.getDefault()
+    private val settings = FakeContentSettings()
+    private val appearance = FakeAppearanceSettings()
+    private val jobs = ManualJobs()
+
+    @Before
+    fun useScreen() {
+        RuntimeEnvironment.setFontScale(screen.fontScale)
+        RuntimeEnvironment.setQualifiers(screen.qualifiers)
+        val application = RuntimeEnvironment.getApplication() as HomeTestApplication
+        Locale.setDefault(application.resources.configuration.locales[0])
+        val source = app("movies").launchable.packageName
+        val programs = (1L..20L).map {
+            ContentProgram(it, source, "A title that is deliberately too long to fit in a card $it", "intent:$it",
+                watchNextType = WatchNextType.CONTINUE)
+        }
+        val catalog = ContentCatalog(programs, listOf(ContentChannel(1, source, "A channel", programs)))
+        application.graph = object : TestHomeGraph(application) {
+            override val installedApps = FakeInstalledApps((1..15).map { app("app%02d".format(it)) } + app("movies"))
+            override val contentSettings = settings
+            override val appearanceSettings = appearance
+            override val jobs = this@HomeContentLayoutTest.jobs
+            override val tvContent = object : TvContent by FakeTvContent() {
+                override fun access() = ContentAccess.AVAILABLE
+                override fun read(stopped: () -> Boolean) = catalog
+            }
+        }
+    }
+
+    @After
+    fun restoreLocale() = Locale.setDefault(locale)
+
+    private fun HomeActivity.settle() {
+        repeat(3) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            // Apply the scrolling frame Robolectric doesn't draw after advancing its clock.
+            findViewById<HomeBody>(R.id.home_body).computeScroll()
+            findViewById<AppTilesView>(R.id.home_apps).computeScroll()
+            shadowOf(Looper.getMainLooper()).idle()
+            jobs.runAll()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun HomeActivity.rows(): List<ContentRowView> {
+        val column = findViewById<LinearLayout>(R.id.home_content_rows)
+        return (0 until column.childCount).map { column.getChildAt(it) as ContentRowView }
+    }
+
+    @Test
+    fun `adding rows preserves the grid's viewport, every tile place and every vertical alignment`() {
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        val grid = activity.findViewById<AppTilesView>(R.id.home_apps)
+        for (alignment in VerticalAlignment.entries) {
+            settings.save(ContentPreferences())
+            appearance.write(Appearance(topLeftTiles.copy(verticalAlignment = alignment)))
+            activity.settle()
+            val places = (0 until grid.childCount).map { bounds(grid.getChildAt(it)) }
+            val bar = bounds(activity.findViewById(R.id.home_top_bar))
+            val size = grid.width to grid.height
+            settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+            activity.settle()
+            assertEquals(size, grid.width to grid.height)
+            assertEquals(16, grid.childCount)
+            assertEquals(places, (0 until grid.childCount).map { bounds(grid.getChildAt(it)) })
+            assertEquals(bar, bounds(activity.findViewById(R.id.home_top_bar)))
+            assertEquals(2, activity.rows().size)
+        }
+    }
+
+    @Test
+    fun `horizontal and vertical scrolling show the whole focused zoom inside overscan with a fixed top bar`() {
+        settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        activity.settle()
+        val bar = activity.findViewById<View>(R.id.home_top_bar)
+        val barBounds = bounds(bar)
+        val body = activity.findViewById<HomeBody>(R.id.home_body)
+        val density = activity.resources.displayMetrics.density
+        val safe = RectF(32 * density, barBounds.bottom, activity.window.decorView.width - 32 * density,
+            activity.window.decorView.height - 24 * density)
+        for (row in activity.rows()) {
+            for (card in listOf(row.cards.first(), row.cards.last(), row.cards.first())) {
+                card.requestFocus()
+                activity.settle()
+                assertZoomShown(screen, "content card", card, 1.15f)
+                assertInside(screen, safe, "content card's focused zoom", bounds(card, 1.15f))
+                assertApart(screen, "top bar and focused content", barBounds, bounds(card, 1.15f))
+                assertEquals("the top bar is fixed", barBounds, bounds(bar))
+                val title = card.findViewById<TextView>(R.id.home_content_title)
+                assertTrue("one ellipsized line, not clipped vertically", title.layout.height <= title.height - title.totalPaddingTop - title.totalPaddingBottom)
+                assertEquals(View.LAYOUT_DIRECTION_LTR, body.layoutDirection)
+            }
+        }
+        activity.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0).requestFocus()
+        activity.settle()
+        assertEquals(0, body.scrollY)
+    }
+}

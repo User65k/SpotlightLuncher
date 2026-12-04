@@ -30,6 +30,13 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.Luncher.Settings.Panel" />
 
+        <!-- Optional published TV content, in the settings panel's place, with no second dim. -->
+        <activity
+            android:name=".ContentSourcesActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Luncher.Settings.Panel" />
+
         <!-- The editor of the home screen's appearance, opened from the settings panel:
              full-screen, over the home screen and the panel. -->
         <activity

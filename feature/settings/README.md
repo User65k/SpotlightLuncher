@@ -1,6 +1,6 @@
 # feature/settings/
 
-The settings panel, `:feature:settings`, and the screens it opens: Hide apps, the appearance
+The settings panel, `:feature:settings`, and the screens it opens: Hide apps, TV content, the appearance
 editor, and from it the background editor, where the wallpaper is chosen from Luncher's picture
 library, with Add from folder; the tile banner picker, which the home screen's tile menu opens,
 where a picture of the library is chosen for an app's tile; and the way in for the pictures
@@ -27,6 +27,7 @@ feature/settings/
     │   │   ├── Sheet.kt          placeAsSheet: a panel's window as a side sheet on the home screen's gear's side
     │   │   ├── SettingsActivity.kt   the settings panel: lists the domain's settingsMenu, opens entries
     │   │   ├── HideAppsActivity.kt   the Hide apps list: every app by name; OK hides or shows one
+    │   │   ├── ContentSourcesActivity.kt   optional Watch Next and app channels: access, types and package sources
     │   │   ├── Chip.kt           Chip (an app's "Hidden"), ChipFrame (a stepped value between its arrows)
     │   │   ├── AppearanceActivity.kt the appearance editor: the options, Left and Right step them
     │   │   ├── AppearancePreviewView.kt  the editor's preview: an illustration of the home screen
@@ -60,7 +61,7 @@ feature/settings/
     │                             .Pictures.NoDisplay) and the label style, layouts, the thumbnails' frame,
     │                             settings_* dimensions (compact ones in values/, the rest in values-h450dp/), colors
     │                             and strings (the components, dialogs, icons and colors of the theme are :ui's), their
-    │                             translations in values-el/ and values-ar/ (docs/TRANSLATIONS.md)
+    │                             translations in values-el/, values-ar/ and values-zh-rCN/ (docs/TRANSLATIONS.md)
     └── test/
         ├── java/…/settings/      JVM tests; TestSettingsGraph.kt: the ports a test gives the screens,
         │                         and the tests' Application (named in resources/robolectric.properties);
@@ -77,7 +78,7 @@ feature opens the picker ([`ARCHITECTURE.md`](../../docs/ARCHITECTURE.md#feature
 |---|---|
 | Every activity but `SharePictureActivity`: `exported="false"` | Only Luncher opens them. |
 | The panels, the two editors and the tile banner picker: `launchMode="singleTop"` | A repeated OK or Menu press doesn't stack a second one. |
-| `HideAppsActivity`: `Theme.Luncher.Settings.Panel` | Opens in the settings panel's place, which already dims the home screen ([below](#hidden-apps)). |
+| `HideAppsActivity`, `ContentSourcesActivity`: `Theme.Luncher.Settings.Panel` | Opens in the settings panel's place, which already dims the home screen ([below](#hidden-apps)). |
 | `AppearanceActivity`: `Theme.Luncher.Settings.FullScreen` | Full-screen and opaque: it covers the home screen whole, so the home screen is stopped meanwhile and applies the changes once, when it comes back ([`ARCHITECTURE.md`](../../docs/ARCHITECTURE.md#appearance), point 5). |
 | No `screenOrientation` | Android 8.0 (API 26) refuses one on a floating activity; it shows over the landscape home screen anyway, as the editor does. |
 | `BackgroundActivity`: `Theme.Luncher.Settings.FullScreen` | Full-screen and opaque, as the appearance editor, which opens it. |
@@ -116,8 +117,8 @@ spacing in `values/`, so the same layouts fit it.
 
 ## The settings panel
 
-Its entries are Hide apps ([below](#hidden-apps)), Appearance ([below](#appearance)) and the
-device's own settings. `SettingsActivity` is a side sheet over the dimmed home screen, on the side of the
+Its entries are Hide apps ([below](#hidden-apps)), Appearance ([below](#appearance)), TV content
+([below](#tv-content)) and the device's own settings. `SettingsActivity` is a side sheet over the dimmed home screen, on the side of the
 screen where the home screen's gear is, so it opens beside it (`placeAsSheet`: at most
 `settings_sheet_width` wide, as tall as the screen less its margin; at the right by default, at
 the left once the clock is moved to the right; the screen's side in any language, as the home
@@ -128,8 +129,7 @@ after a share have (the appearance editor, the background editor, Add from folde
 picker, full-screen, the same fade, `Animation.Luncher.Screen`). Each entry is one line: its icon, its name, centered in the entry's height, and at
 its end where it goes: a chevron to a panel of Luncher's, an arrow out of it to another app. On a screen too short for them all, the entries
 would scroll a row ahead of the focus in whole rows, fading out where there's more (a
-`LookAheadScrollView` in a `ScrollFrame`); the three of them fit on every TV screen the layout
-tests check. Back closes it, as any activity, and so does Home: the home
+`LookAheadScrollView` in a `ScrollFrame`). Back closes it, as any activity, and so does Home: the home
 screen is `singleTask`, and Android closes what's above it in its task. The home screen's focus is
 where it was.
 
@@ -191,6 +191,53 @@ once it has scrolled (a `ScrollFrame`, no scroll bar). Its window is whole rows,
 (a `LookAheadListView`, [`ui/`](../../ui/README.md#the-design-system)): the selected app stays a
 row away from an edge with more beyond it, so the next app shows whole before the selection gets
 there, and the last app comes up whole, no longer faded, before it's selected.
+
+### TV content
+
+TV content (`ContentSourcesActivity`) is a side sheet in the settings panel's place, with the
+same theme, RTL content, gear-side placement and short fade as Hide apps. Watch Next and App
+channels are independent master switches, both off by default. Below them are Watch Next's
+Continue watching, Next episode, New content and Watchlist types, all allowed by default, then
+the installed apps' Watch Next sources and channel sources. Each source row has its device label
+and the stream it controls. Multiple launcher activities in a package produce one source in each
+stream, by the domain's device-label order, without home-screen renames or hidden states. An
+uninstalled app leaves the list but keeps its saved choices for when it returns.
+
+Every toggle is saved immediately through `ContentSettings`; turning off a master preserves its
+types and source filters. All preferences, including both masters, deliberately remain editable
+when access is missing, the provider is unavailable, or the device is unsupported: they can be
+configured ahead of access, but cannot make content appear until access is available. Turning a
+master on never grants access or requests permission. These choices affect Luncher only, not
+another launcher's settings or the publishing app. The hint explains that only content apps publish can
+appear: allowing a source cannot make a private catalog available. The list uses `LookAheadListView`
+in a `ScrollFrame`, recycling equal-height `ListEntry` rows with a context line and On/Off chip.
+`ContentRowHeights` reserves the same text heights for all labels, installed source names and
+access states before the list measures its first row, including their fallback fonts. Its minimum
+row height leaves enough spare room for the list's whole-row fitting to squeeze without cutting
+text. Access and its action scroll with the preferences, leaving the short sheet room for its rows.
+
+The first row shows `TvContent.access`: unsupported before Android 8.0, permission needed,
+available or unavailable. Only OK on its Allow action (or an explicit Retry in the recovery
+dialog) requests `android.permission.READ_TV_LISTINGS`, on API 26 and later. Neither opening the
+panel nor enabling a master prompts. Refusal explains how to check the device's app permissions,
+and that some devices do not grant the permission to other launchers. An unavailable provider
+has Retry and guidance to check the device's TV services, including that some devices provide
+none. Permission results and explicit Allow/Retry actions call `TvContent.refresh` on the main
+thread before reading access again: the shared port rechecks permission, recovers a transient
+provider failure and notifies the other started screens, including the home screen behind the
+sheet. A listener only reads access, never refreshes it, so that notification cannot loop. These
+access actions leave every stored preference unchanged, including a master already enabled by
+the user. The application's permission declarations and adapter wiring belong to `:app`, not
+this feature.
+
+`SettingsGraph` supplies `tvContent` and `contentSettings`. The panel follows these ports, installed
+apps and the theme from `onStart` to `onStop`, rereads them on return, and checks access again on
+resume after a permission change. It loads no content catalog, starts no jobs and leaves no
+listener or recovery dialog behind while stopped. A permission result arriving while stopped
+still refreshes the shared port once for its other listeners, but does no panel read or dialog
+work. Its stored result is shown on the next start. `ContentSourcesActivityTest` covers the
+preferences, package sources, lifecycle, shared refresh notifications, Down then OK and recovery
+paths; `ContentSourcesLayoutTest` checks the sheet, fitted rows and recovery dialogs on every supported TV screen and language, on API 33 and 36.
 
 ### Appearance
 

@@ -1,0 +1,867 @@
+package com.luncher.launcher.home
+
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.AppImages
+import com.luncher.domain.apps.Banner
+import com.luncher.domain.apps.FakeAppArrangements
+import com.luncher.domain.apps.FakeInstalledApps
+import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.apps.HomeApp
+import com.luncher.domain.content.ContentAccess
+import com.luncher.domain.content.ContentArtwork
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.ContentChannel
+import com.luncher.domain.content.ContentLauncher
+import com.luncher.domain.content.ContentPreferences
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.FakeContentSettings
+import com.luncher.domain.content.FakeTvContent
+import com.luncher.domain.content.TvContent
+import com.luncher.domain.content.WatchNextType
+import com.luncher.domain.jobs.JobPriority
+import com.luncher.domain.jobs.ManualJobs
+import com.luncher.launcher.apps.BannerImages
+import com.luncher.launcher.testing.TV_1080P
+import java.time.Duration
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = TV_1080P)
+class HomeContentTest {
+    private val settings = FakeContentSettings()
+    private val content = FakeTvContent()
+    private val jobs = ManualJobs()
+    private val installed = FakeInstalledApps((1..12).map { app("app%02d".format(it)) } + app("movies"))
+    private val arrangements = FakeAppArrangements()
+    private val source = app("movies").launchable.packageName
+    private var catalog = ContentCatalog(
+        watchNext = listOf(program(1), program(2), program(3)),
+        channels = listOf(ContentChannel(1, source, "Films", listOf(program(4), program(5)))),
+    )
+    private var access = ContentAccess.AVAILABLE
+    private var reads = 0
+    private var providerRefreshes = 0
+    private var postRefreshNotification = false
+    private var accessAfterRefresh: ContentAccess? = null
+    private val listeners = mutableListOf<() -> Unit>()
+    private val loaded = mutableListOf<String>()
+    private val artwork = mutableMapOf<String, Bitmap>()
+    private var duringRead: ((() -> Boolean) -> Unit)? = null
+    private var duringArtwork: ((() -> Boolean) -> Unit)? = null
+    private var opened: ContentProgram? = null
+    private var opens = true
+    private val placeholders = mutableListOf<Triple<String, Int, Int>>()
+    private var gridDraws = 0
+    private lateinit var home: HomeActivity
+
+    private fun program(id: Long) = ContentProgram(id, source, "Program $id", "intent:$id",
+        watchNextType = WatchNextType.CONTINUE)
+
+    @Before
+    fun usePorts() {
+        val application = RuntimeEnvironment.getApplication() as HomeTestApplication
+        application.graph = object : TestHomeGraph(application) {
+            override val installedApps = installed
+            override val appArrangements = arrangements
+            override val jobs = this@HomeContentTest.jobs
+            override val contentSettings = settings
+            // Decorate the shared fake to check the job boundary and observe lifecycle registration.
+            override val tvContent = object : TvContent by content {
+                override fun access() = access
+                override fun refresh() {
+                    assertSame("access refreshes run on main", Looper.getMainLooper(), Looper.myLooper())
+                    assertFalse("access refreshes are not catalog jobs", jobs.running)
+                    assertTrue("subscribe before checking access", listeners.isNotEmpty())
+                    providerRefreshes++
+                    accessAfterRefresh?.let { access = it }
+                    if (postRefreshNotification) Handler(Looper.getMainLooper()).post { notifyContent() }
+                    else notifyContent()
+                }
+                override fun read(stopped: () -> Boolean): ContentCatalog {
+                    assertTrue("provider reads must be jobs", jobs.running)
+                    reads++
+                    duringRead?.invoke(stopped)
+                    return catalog
+                }
+                override fun addListener(listener: () -> Unit) {
+                    listeners += listener
+                    content.addListener(listener)
+                }
+                override fun removeListener(listener: () -> Unit) {
+                    listeners -= listener
+                    content.removeListener(listener)
+                }
+            }
+            override val contentArtwork = object : ContentArtwork<Bitmap> {
+                override fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Bitmap? {
+                    assertTrue("decodes must be jobs", jobs.running)
+                    assertTrue(width in 1..400 && height in 1..250)
+                    loaded += uri
+                    duringArtwork?.invoke(stopped)
+                    return artwork[uri]
+                }
+            }
+            override val contentLauncher = object : ContentLauncher {
+                override fun open(program: ContentProgram): Boolean {
+                    opened = program
+                    return opens
+                }
+            }
+            override val appImages = object : AppImages<Bitmap> {
+                private val images = BannerImages(application)
+                override fun render(app: HomeApp, banner: Banner.Own, width: Int, height: Int): Bitmap {
+                    gridDraws++
+                    return images.render(app, banner, width, height)
+                }
+            }
+            override val appBanners = object : AppImages<Bitmap> {
+                private val images = BannerImages(application)
+                override fun render(app: HomeApp, banner: Banner.Own, width: Int, height: Int): Bitmap {
+                    placeholders += Triple(app.launchable.packageName, width, height)
+                    return images.render(app, banner, width, height)
+                }
+            }
+        }
+    }
+
+    private fun start(): org.robolectric.android.controller.ActivityController<HomeActivity> {
+        val controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
+        home = controller.get()
+        // The existing wallpaper and tile stores each queue their first-start cleanup. Drain
+        // only those higher priorities, leaving every content read for the test to run itself.
+        repeat(jobs.pending) {
+            if (jobs.pendingPriorities().any { priority -> priority > JobPriority.CONTENT }) jobs.runNext()
+        }
+        return controller
+    }
+    private fun enable() = settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    private fun scrollFrame() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        // Robolectric advances time, but doesn't draw the frame that applies a Scroller's offset.
+        home.body().computeScroll()
+        home.grid().computeScroll()
+        // ViewRootImpl normally delivers the tree's scroll notification during that traversal.
+        ReflectionHelpers.callInstanceMethod<Unit>(home.body().viewTreeObserver, "dispatchOnScrollChanged")
+        idle()
+    }
+    private fun settle() {
+        repeat(4) {
+            scrollFrame()
+            jobs.runAll()
+            idle()
+        }
+    }
+    private fun HomeActivity.rows(): List<ContentRowView> {
+        val rows = findViewById<LinearLayout>(R.id.home_content_rows)
+        return (0 until rows.childCount).map { rows.getChildAt(it) as ContentRowView }
+    }
+    private fun HomeActivity.grid() = findViewById<AppTilesView>(R.id.home_apps)
+    private fun HomeActivity.body() = findViewById<HomeBody>(R.id.home_body)
+    private fun ContentCardView.bitmap(): Bitmap? = (findViewById<ImageView>(R.id.home_content_artwork).drawable as? BitmapDrawable)?.bitmap
+    private fun notifyContent() = listeners.toList().forEach { it() }
+    private fun useManyRows() {
+        catalog = ContentCatalog(
+            watchNext = (1L..20L).map(::program),
+            channels = (1L..3L).map { ContentChannel(it, source, "Channel $it", listOf(program(20 + it))) },
+        )
+    }
+
+    @Test
+    fun `both defaults off leave all grid tiles, height and bottom edge unchanged without a provider job`() {
+        val activity = start().get()
+        assertEquals(13, activity.grid().childCount)
+        assertEquals(activity.body().height, activity.grid().height)
+        assertTrue(activity.rows().isEmpty())
+        assertEquals(0, reads)
+        assertEquals(0, providerRefreshes)
+        assertEquals(0, jobs.pending)
+        assertTrue(listeners.isEmpty())
+        val last = activity.grid().getChildAt(12)
+        assertSame(last, last.focusSearch(View.FOCUS_DOWN))
+    }
+
+    @Test
+    fun `a synchronous refresh notification starts the single initial content read`() {
+        enable()
+        val controller = start()
+        assertEquals(1, providerRefreshes) // setup includes the first onResume too
+        assertEquals(0, reads)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        settle()
+        assertEquals(1, reads)
+        controller.pause().stop()
+        assertTrue(listeners.isEmpty())
+        controller.restart().start().resume()
+        assertEquals(2, providerRefreshes)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+    }
+
+    @Test
+    fun `a posted refresh notification starts one initial read without cancelling an earlier read`() {
+        enable()
+        postRefreshNotification = true
+        // Don't attach the window: the test, not a visibility traversal, delivers the main queue.
+        val controller = Robolectric.buildActivity(HomeActivity::class.java).create().start().resume()
+        repeat(jobs.pending) {
+            if (jobs.pendingPriorities().any { priority -> priority > JobPriority.CONTENT }) jobs.runNext()
+        }
+        assertEquals(1, providerRefreshes)
+        assertEquals("no catalog read before the required refresh notification", 0, jobs.pending)
+        assertEquals(0, reads)
+        var stopped: (() -> Boolean)? = null
+        duringRead = {
+            stopped = it
+            assertFalse(it())
+        }
+        idle()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        assertTrue(jobs.runNext())
+        val readStopped = checkNotNull(stopped)
+        assertFalse(readStopped())
+        idle()
+        assertEquals(1, reads)
+        assertFalse("the initial read must not be superseded by a duplicate startup load", readStopped())
+        assertEquals(0, jobs.pending)
+        assertEquals(2, controller.get().rows().size)
+        controller.pause().stop()
+    }
+
+    @Test
+    fun `resuming behind a panel refreshes and reads once, while disabled content does neither`() {
+        enable()
+        val controller = start()
+        settle()
+        assertEquals(1, reads)
+        controller.pause().resume()
+        assertEquals(2, providerRefreshes)
+        assertEquals(1, reads)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        settle()
+        assertEquals(2, reads)
+        assertEquals(0, jobs.pending)
+        settings.save(ContentPreferences())
+        controller.pause().resume()
+        assertEquals("no access checks with both opt-ins off", 2, providerRefreshes)
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `a resume refresh removes cards after grant revocation and reloads them after provider recovery`() {
+        enable()
+        val controller = start()
+        settle()
+        accessAfterRefresh = ContentAccess.PERMISSION_REQUIRED
+        controller.pause().resume()
+        idle()
+        assertTrue(controller.get().rows().isEmpty())
+        assertEquals(1, reads)
+        assertEquals(0, jobs.pending)
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+        accessAfterRefresh = ContentAccess.UNAVAILABLE
+        controller.pause().resume()
+        idle()
+        assertEquals(0, jobs.pending)
+        accessAfterRefresh = ContentAccess.AVAILABLE
+        controller.pause().resume()
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        settle()
+        assertEquals(2, reads)
+        assertEquals(2, controller.get().rows().size)
+    }
+
+    @Test
+    fun `enabling a master opt-in checks access once and disabling it removes the listener`() {
+        val controller = start()
+        assertEquals(0, providerRefreshes)
+        enable()
+        assertEquals(1, providerRefreshes)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        settings.save(ContentPreferences())
+        assertTrue(listeners.isEmpty())
+        assertEquals(0, jobs.pending)
+        controller.pause().stop()
+        assertEquals(1, providerRefreshes)
+    }
+
+    @Test
+    fun `empty and unavailable content do not change the grid or ask for permission`() {
+        enable()
+        access = ContentAccess.PERMISSION_REQUIRED
+        val activity = start().get()
+        settle()
+        assertTrue(activity.rows().isEmpty())
+        assertEquals(0, reads)
+        assertNull(shadowOf(activity).nextStartedActivity)
+
+        access = ContentAccess.AVAILABLE
+        catalog = ContentCatalog()
+        notifyContent()
+        settle()
+        assertTrue(activity.rows().isEmpty())
+        assertEquals(0, activity.body().scrollY)
+        assertEquals(activity.body().height, activity.grid().height)
+    }
+
+    @Test
+    fun `reads asynchronously and uses domain rows below every existing grid tile`() {
+        enable()
+        val activity = start().get()
+        assertEquals(0, reads)
+        assertEquals(listOf(JobPriority.CONTENT), jobs.pendingPriorities())
+        val tiles = (0 until activity.grid().childCount).map { activity.grid().getChildAt(it) }
+        val places = tiles.map { listOf(it.left, it.top, it.width, it.height) }
+        settle()
+        assertEquals(listOf("watch_next", "channel:$source:1"), activity.rows().map { it.row.id })
+        assertEquals(listOf(1L, 2L, 3L), activity.rows()[0].cards.map { it.program.id })
+        assertEquals(13, activity.grid().childCount)
+        assertEquals(places, tiles.map { listOf(it.left, it.top, it.width, it.height) })
+        assertTrue("below the viewport-height grid", activity.findViewById<View>(R.id.home_content_rows).top >= activity.grid().bottom)
+        assertTrue("no off-screen artwork jobs", loaded.isEmpty())
+    }
+
+    @Test
+    fun `Down leaves only the bottom grid row, Up returns to the same tile, carousel ends stay put`() {
+        enable()
+        val activity = start().get()
+        settle()
+        val grid = activity.grid()
+        val firstTile = grid.getChildAt(0)
+        assertTrue(firstTile.focusSearch(View.FOCUS_DOWN) is AppTileView)
+        val lastTile = grid.getChildAt(grid.childCount - 1)
+        lastTile.requestFocus()
+        settle()
+        val first = activity.rows()[0].cards.first()
+        assertSame(first, lastTile.focusSearch(View.FOCUS_DOWN))
+        first.requestFocus()
+        settle()
+        assertTrue(activity.body().scrollY > 0)
+        assertSame(lastTile, first.focusSearch(View.FOCUS_UP))
+        assertSame(first, first.focusSearch(View.FOCUS_LEFT))
+        val last = activity.rows()[0].cards.last()
+        assertSame(last, last.focusSearch(View.FOCUS_RIGHT))
+        assertSame(activity.rows()[1].cards.last(), last.focusSearch(View.FOCUS_DOWN))
+        assertSame(activity.rows()[1].cards.last(), activity.rows()[1].cards.last().focusSearch(View.FOCUS_DOWN))
+        first.focusSearch(View.FOCUS_UP)!!.requestFocus()
+        settle()
+        assertEquals(0, activity.body().scrollY)
+    }
+
+    @Test
+    fun `Down then Up before the body scrolls does not leave a scroll running away from the focused grid`() {
+        enable()
+        val activity = start().get()
+        settle()
+        val tile = activity.grid().getChildAt(12)
+        tile.requestFocus()
+        settle()
+        val card = checkNotNull(tile.focusSearch(View.FOCUS_DOWN))
+        card.requestFocus()
+        checkNotNull(card.focusSearch(View.FOCUS_UP)).requestFocus()
+        settle()
+        assertTrue(tile.isFocused)
+        assertEquals(0, activity.body().scrollY)
+    }
+
+    @Test
+    fun `a held app cannot leave the grid for content`() {
+        enable()
+        val activity = start().get()
+        settle()
+        val last = activity.grid().getChildAt(12) as AppTileView
+        last.held = true
+        assertSame(last, last.focusSearch(View.FOCUS_DOWN))
+    }
+
+    @Test
+    fun `content remains reachable without grid apps and returns to settings`() {
+        enable()
+        installed.apps = emptyList()
+        val activity = start().get()
+        settle()
+        val gear = activity.findViewById<View>(R.id.home_settings)
+        val first = activity.rows()[0].cards.first()
+        gear.requestFocus()
+        assertSame(first, gear.focusSearch(View.FOCUS_DOWN))
+        checkNotNull(gear.focusSearch(View.FOCUS_DOWN)).requestFocus()
+        settle()
+        assertTrue(first.isFocused)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.home_empty).visibility)
+        assertSame(gear, first.focusSearch(View.FOCUS_UP))
+        checkNotNull(first.focusSearch(View.FOCUS_UP)).requestFocus()
+        settle()
+        assertTrue(gear.isFocused)
+        checkNotNull(gear.focusSearch(View.FOCUS_DOWN)).requestFocus()
+        settle()
+        assertTrue("Down returns to the first card, not the nearest card across", first.isFocused)
+        settings.save(ContentPreferences())
+        idle()
+        assertTrue(gear.isFocused)
+        assertEquals(0, activity.body().scrollY)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.home_empty).visibility)
+    }
+
+    @Test
+    fun `top bar Down cannot skip the grid for a card after the body scrolled to content`() {
+        enable()
+        useManyRows()
+        val activity = start().get()
+        settle()
+        activity.rows().last().cards.first().requestFocus()
+        settle()
+        assertTrue(activity.body().scrollY > activity.body().height)
+        val gear = activity.findViewById<View>(R.id.home_settings)
+        gear.requestFocus()
+        val next = checkNotNull(gear.focusSearch(View.FOCUS_DOWN))
+        assertTrue("content may be nearest on screen, but the grid comes first", next.parent === activity.grid())
+        next.requestFocus()
+        settle()
+        assertTrue(activity.grid().hasFocus())
+        assertEquals(0, activity.body().scrollY)
+    }
+
+    @Test
+    fun `row targets stay in body content coordinates after scrolling up from a lower row`() {
+        enable()
+        useManyRows()
+        val activity = start().get()
+        settle()
+        val rows = activity.rows()
+        val column = activity.findViewById<LinearLayout>(R.id.home_content_rows)
+        rows.last().cards.first().requestFocus()
+        settle()
+        assertEquals(column.height, activity.body().scrollY)
+        val first = rows.first()
+        first.cards.first().requestFocus()
+        settle()
+        val top = column.top + first.top
+        assertEquals("Up shows the first row at its content-coordinate top", top, activity.body().scrollY)
+        for (card in listOf(first.cards.last(), first.cards[1], first.cards.first())) {
+            card.requestFocus()
+            settle()
+            assertEquals("horizontal focus must not subtract body scroll a second time", top, activity.body().scrollY)
+            activity.body().requestLayout()
+            idle()
+            assertEquals("nor may the next layout move the row again", top, activity.body().scrollY)
+        }
+    }
+
+    @Test
+    fun `a stop and start keep the focused program and Up restores the entry tile and its inner grid scroll`() {
+        enable()
+        installed.apps = (1..35).map { app("app%02d".format(it)) } + app("movies")
+        val controller = start()
+        val activity = controller.get()
+        settle()
+        val tile = activity.grid().getChildAt(35) as AppTileView
+        tile.requestFocus()
+        settle()
+        val gridScroll = activity.grid().scrollY
+        assertTrue(gridScroll > 0)
+        checkNotNull(tile.focusSearch(View.FOCUS_DOWN)).requestFocus()
+        activity.rows()[0].cards[2].requestFocus()
+        settle()
+        controller.pause().stop().restart().start().resume()
+        settle()
+        val card = activity.rows()[0].cards[2]
+        assertTrue(card.isFocused)
+        val up = checkNotNull(card.focusSearch(View.FOCUS_UP)) as AppTileView
+        assertEquals(tile.app.launchable, up.app.launchable)
+        up.requestFocus()
+        settle()
+        assertEquals(0, activity.body().scrollY)
+        assertEquals(gridScroll, activity.grid().scrollY)
+    }
+
+    @Test
+    fun `hiding the source removes its cards at once and disabling rows restores the bottom grid edge`() {
+        enable()
+        val activity = start().get()
+        settle()
+        arrangements.save(AppArrangement(order = null, hidden = listOf(app("movies").launchable)))
+        idle()
+        assertTrue(activity.rows().isEmpty())
+        assertEquals(0, activity.body().scrollY)
+        arrangements.save(AppArrangement.NONE)
+        settle()
+        assertEquals(2, activity.rows().size)
+        settings.save(ContentPreferences())
+        idle()
+        assertTrue(activity.rows().isEmpty())
+        assertTrue(listeners.isEmpty())
+        assertEquals(0, jobs.pending)
+        val last = activity.grid().getChildAt(activity.grid().childCount - 1)
+        assertSame(last, last.focusSearch(View.FOCUS_DOWN))
+    }
+
+    @Test
+    fun `a provider refresh keeps focus on the same program and app changes do not steal it`() {
+        enable()
+        val activity = start().get()
+        settle()
+        activity.rows()[0].cards[1].requestFocus()
+        settle()
+        installed.apps += app("new")
+        settle()
+        assertTrue(activity.rows()[0].cards[1].isFocused)
+        catalog = catalog.copy(watchNext = listOf(program(2).copy(title = "New title"), program(3)))
+        notifyContent()
+        settle()
+        assertTrue(activity.rows()[0].cards[0].isFocused)
+        assertEquals("New title", (activity.window.decorView.findFocus() as ContentCardView).program.title)
+    }
+
+    @Test
+    fun `Up remembers the app identity when an update replaces the tile that content was entered from`() {
+        enable()
+        val activity = start().get()
+        settle()
+        val tile = activity.grid().getChildAt(10) as AppTileView
+        tile.requestFocus()
+        settle()
+        checkNotNull(tile.focusSearch(View.FOCUS_DOWN)).requestFocus()
+        settle()
+        installed.apps = installed.apps.map {
+            if (it.launchable == tile.app.launchable) it.copy(updated = it.updated + 1) else it
+        }
+        settle()
+        val up = activity.rows()[0].cards[0].focusSearch(View.FOCUS_UP) as AppTileView
+        assertFalse("the old tile was replaced", tile === up)
+        assertEquals(tile.app.launchable, up.app.launchable)
+    }
+
+    @Test
+    fun `OK uses the content launcher and reports a refused action without opening another activity`() {
+        enable()
+        val activity = start().get()
+        settle()
+        val card = activity.rows()[0].cards[0]
+        card.performClick()
+        assertEquals(card.program, opened)
+        opens = false
+        card.performClick()
+        assertEquals(activity.getString(R.string.home_content_unavailable), ShadowToast.getTextOfLatestToast())
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun `visible cards share a source placeholder and keep local artwork after a failed remote poster`() {
+        enable()
+        val local = "content://source/thumbnail"
+        val remote = "https://example.invalid/poster"
+        catalog = catalog.copy(watchNext = listOf(program(1).copy(thumbnailUri = local, posterUri = remote), program(2)))
+        val thumbnail = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+        artwork[local] = thumbnail
+        val activity = start().get()
+        settle()
+        placeholders.clear()
+        val gridDrawsBeforeContent = gridDraws
+        val card = activity.rows()[0].cards[0]
+        card.requestFocus()
+        settle()
+        assertEquals(listOf(local, remote), loaded)
+        assertSame(thumbnail, card.bitmap())
+        val rendered = placeholders.filter { it.first == source }
+        assertEquals("one per source and card size, not per card", 1, rendered.size)
+        assertEquals("placeholder sizes must never be rendered through the grid's cached port", gridDrawsBeforeContent, gridDraws)
+        assertNotNull(activity.rows()[0].cards[1].bitmap())
+        activity.grid().getChildAt(0).requestFocus()
+        settle()
+        assertNull("off-screen bitmaps are released", card.bitmap())
+    }
+
+    @Test
+    fun `a successful poster replaces the local thumbnail`() {
+        enable()
+        val local = "content://source/thumbnail"
+        val remote = "https://example.invalid/poster"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(thumbnailUri = local, posterUri = remote)))
+        val thumbnail = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
+        val poster = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+        artwork[local] = thumbnail
+        artwork[remote] = poster
+        val activity = start().get()
+        settle()
+        activity.rows()[0].cards[0].requestFocus()
+        settle()
+        assertEquals(listOf(local, remote), loaded)
+        assertSame(poster, activity.rows()[0].cards[0].bitmap())
+    }
+
+    @Test
+    fun `local thumbnail and poster are separate jobs and the local image shows while the poster waits`() {
+        enable()
+        val local = "content://source/thumbnail"
+        val remote = "https://example.invalid/poster"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(thumbnailUri = local, posterUri = remote)))
+        val thumbnail = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
+        artwork[local] = thumbnail
+        val activity = start().get()
+        settle()
+        val card = activity.rows()[0].cards[0]
+        card.requestFocus()
+        scrollFrame()
+        assertTrue(jobs.runNext())
+        assertEquals(listOf(local), loaded)
+        idle()
+        assertSame(thumbnail, card.bitmap())
+        assertEquals(listOf(JobPriority.CONTENT_ARTWORK), jobs.pendingPriorities())
+        assertTrue(jobs.runNext())
+        idle()
+        assertEquals(listOf(local, remote), loaded)
+        assertSame(thumbnail, card.bitmap())
+    }
+
+    @Test
+    fun `a successful poster is not replaced by a remote thumbnail`() {
+        enable()
+        val poster = "https://example.invalid/poster"
+        val thumbnail = "https://example.invalid/thumbnail"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = poster, thumbnailUri = thumbnail)))
+        val bitmap = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+        artwork[poster] = bitmap
+        val activity = start().get()
+        settle()
+        activity.rows()[0].cards[0].requestFocus()
+        settle()
+        assertEquals(listOf(poster), loaded)
+        assertSame(bitmap, activity.rows()[0].cards[0].bitmap())
+    }
+
+    @Test
+    fun `a remote thumbnail is tried only after the poster fails, in a separate job`() {
+        enable()
+        val poster = "https://example.invalid/poster"
+        val thumbnail = "https://example.invalid/thumbnail"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = poster, thumbnailUri = thumbnail)))
+        val bitmap = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+        artwork[thumbnail] = bitmap
+        val activity = start().get()
+        settle()
+        val card = activity.rows()[0].cards[0]
+        card.requestFocus()
+        scrollFrame()
+        val placeholder = card.bitmap()
+        assertNotNull(placeholder)
+        assertTrue(jobs.runNext())
+        idle()
+        assertEquals(listOf(poster), loaded)
+        assertSame(placeholder, card.bitmap())
+        assertEquals(listOf(JobPriority.CONTENT_ARTWORK), jobs.pendingPriorities())
+        assertTrue(jobs.runNext())
+        idle()
+        assertEquals(listOf(poster, thumbnail), loaded)
+        assertSame(bitmap, card.bitmap())
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `failed local thumbnail and poster keep the source placeholder without retrying the thumbnail`() {
+        enable()
+        val local = "content://source/thumbnail"
+        val poster = "https://example.invalid/poster"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(thumbnailUri = local, posterUri = poster)))
+        val activity = start().get()
+        settle()
+        val card = activity.rows()[0].cards[0]
+        card.requestFocus()
+        settle()
+        assertEquals(listOf(local, poster), loaded)
+        assertNotNull(card.bitmap())
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `android resource thumbnails precede posters and a shared local thumbnail and poster decode once`() {
+        enable()
+        val local = "android.resource://$source/drawable/thumbnail"
+        val poster = "https://example.invalid/poster"
+        val shared = "content://source/shared"
+        catalog = ContentCatalog(watchNext = listOf(
+            program(1).copy(thumbnailUri = local, posterUri = poster),
+            program(2).copy(thumbnailUri = shared, posterUri = shared),
+        ))
+        val bitmap = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
+        artwork[local] = bitmap
+        artwork[shared] = bitmap
+        val activity = start().get()
+        settle()
+        activity.rows()[0].cards[0].requestFocus()
+        settle()
+        assertEquals(1, loaded.count { it == local })
+        assertEquals(1, loaded.count { it == shared })
+        assertEquals(1, loaded.count { it == poster })
+        assertTrue(loaded.indexOf(local) < loaded.indexOf(poster))
+        assertSame(bitmap, activity.rows()[0].cards[0].bitmap())
+        assertSame(bitmap, activity.rows()[0].cards[1].bitmap())
+    }
+
+    @Test
+    fun `file URIs are neither local thumbnails nor poster or thumbnail fallback jobs`() {
+        enable()
+        val file = "file:///not-readable/image.jpg"
+        val poster = "https://example.invalid/poster"
+        val thumbnail = "https://example.invalid/thumbnail"
+        catalog = ContentCatalog(watchNext = listOf(
+            program(1).copy(thumbnailUri = file, posterUri = poster),
+            program(2).copy(thumbnailUri = thumbnail, posterUri = file),
+            program(3).copy(thumbnailUri = file, posterUri = file),
+        ))
+        val activity = start().get()
+        settle()
+        activity.rows()[0].cards[0].requestFocus()
+        settle()
+        assertEquals(listOf(poster, thumbnail), loaded)
+        for (card in activity.rows()[0].cards) assertNotNull(card.bitmap())
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `scrolling and horizontal focus reuse already visible images without new source draws or artwork jobs`() {
+        enable()
+        val poster = "https://example.invalid/poster"
+        catalog = ContentCatalog(watchNext = (1L..3L).map { program(it).copy(posterUri = poster) })
+        artwork[poster] = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
+        val activity = start().get()
+        settle()
+        val cards = activity.rows()[0].cards
+        cards[0].requestFocus()
+        settle()
+        val drawn = placeholders.toList()
+        val requests = loaded.toList()
+        val drawables = cards.map { it.findViewById<ImageView>(R.id.home_content_artwork).drawable }
+        cards[1].requestFocus()
+        settle()
+        activity.body().scrollTo(0, activity.body().scrollY + 1)
+        settle()
+        cards[0].requestFocus()
+        settle()
+        assertEquals(drawn, placeholders)
+        assertEquals(requests, loaded)
+        assertEquals(0, jobs.pending)
+        for (i in cards.indices) assertSame(drawables[i], cards[i].findViewById<ImageView>(R.id.home_content_artwork).drawable)
+    }
+
+    @Test
+    fun `stopping cancels queued reads, unregisters observers and ignores a result already posted`() {
+        enable()
+        val controller = start()
+        assertEquals(1, jobs.pending)
+        controller.pause().stop()
+        assertEquals(0, jobs.pending)
+        assertTrue(listeners.isEmpty())
+        controller.restart().start().resume()
+        jobs.runAll() // result posted, not delivered
+        controller.pause().stop()
+        idle()
+        assertTrue(controller.get().rows().isEmpty())
+        settings.save(ContentPreferences())
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `a running content read sees cancellation and cannot deliver stale content`() {
+        enable()
+        val controller = start()
+        duringRead = { stopped ->
+            assertFalse(stopped())
+            controller.pause().stop()
+            assertTrue(stopped())
+        }
+        jobs.runAll()
+        idle()
+        assertTrue(controller.get().rows().isEmpty())
+        assertTrue(listeners.isEmpty())
+    }
+
+    @Test
+    fun `a newer provider event drops an older posted read`() {
+        enable()
+        val activity = start().get()
+        jobs.runAll()
+        catalog = ContentCatalog(watchNext = listOf(program(9)))
+        notifyContent()
+        idle()
+        assertTrue(activity.rows().isEmpty())
+        settle()
+        assertEquals(listOf(9L), activity.rows()[0].cards.map { it.program.id })
+    }
+
+    @Test
+    fun `a running artwork job sees cancellation and its late bitmap is not delivered`() {
+        enable()
+        val uri = "content://source/thumbnail"
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(thumbnailUri = uri)))
+        artwork[uri] = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
+        val controller = start()
+        settle()
+        val card = controller.get().rows()[0].cards[0]
+        card.requestFocus()
+        scrollFrame()
+        duringArtwork = { stopped ->
+            assertFalse(stopped())
+            controller.pause().stop()
+            assertTrue(stopped())
+        }
+        assertEquals(listOf(JobPriority.CONTENT_ARTWORK), jobs.pendingPriorities())
+        jobs.runAll()
+        idle()
+        assertNull(card.bitmap())
+        assertTrue(listeners.isEmpty())
+        assertEquals(0, jobs.pending)
+    }
+
+    @Test
+    fun `disabling content cancels queued artwork and returns focus to the grid`() {
+        enable()
+        catalog = ContentCatalog(watchNext = listOf(program(1).copy(posterUri = "https://example.invalid/poster")))
+        val activity = start().get()
+        settle()
+        val card = activity.rows()[0].cards[0]
+        card.requestFocus()
+        scrollFrame()
+        assertEquals(listOf(JobPriority.CONTENT_ARTWORK), jobs.pendingPriorities())
+        settings.save(ContentPreferences())
+        idle()
+        assertEquals(0, jobs.pending)
+        assertNull(card.bitmap())
+        assertTrue(activity.grid().hasFocus())
+        assertEquals(0, activity.body().scrollY)
+    }
+
+    @Test
+    fun `move mode still consumes the actual Down key before content focus search`() {
+        enable()
+        val activity = start().get()
+        settle()
+        val tile = activity.grid().getChildAt(12) as AppTileView
+        tile.startMoving()
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN))
+        assertTrue(activity.grid().hasFocus())
+        assertEquals(0, activity.body().scrollY)
+    }
+}

@@ -1,0 +1,59 @@
+package com.luncher.domain.content
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ContentFakesTest {
+    @Test
+    fun `settings notify only once for a change and copy the callers sets`() {
+        val settings = FakeContentSettings()
+        var calls = 0
+        val listener = { calls++; Unit }
+        settings.addListener(listener)
+        val disabled = mutableSetOf("tv.movies")
+        val preferences = ContentPreferences(watchNextEnabled = true, disabledWatchNextSources = disabled)
+        settings.save(preferences)
+        settings.save(preferences)
+        assertEquals(1, calls)
+        disabled.clear()
+        assertEquals(setOf("tv.movies"), settings.read().disabledWatchNextSources)
+        settings.removeListener(listener)
+        settings.save(ContentPreferences())
+        assertEquals(1, calls)
+        assertEquals(0, settings.listenerCount)
+    }
+
+    @Test
+    fun `content refresh always notifies listeners and reads honor access and cancellation`() {
+        val program = ContentProgram(1, "tv.movies", "Film", "movies://film", watchNextType = WatchNextType.CONTINUE)
+        val content = FakeTvContent(ContentCatalog(listOf(program)))
+        var calls = 0
+        val listener = { calls++; Unit }
+        content.addListener(listener)
+        content.refresh()
+        content.refresh()
+        assertEquals(2, calls)
+        assertEquals(listOf(program), content.read { false }.watchNext)
+        assertTrue(content.read { true }.watchNext.isEmpty())
+        content.availability = ContentAccess.PERMISSION_REQUIRED
+        assertTrue(content.read { false }.watchNext.isEmpty())
+        content.removeListener(listener)
+        content.refresh()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `artwork and launch fakes record the request without changing its input`() {
+        val artwork = FakeContentArtwork(mutableMapOf("https://example.test/film" to "image"))
+        assertEquals("image", artwork.load("https://example.test/film", 160, 90) { false })
+        assertNull(artwork.load("https://example.test/film", 160, 90) { true })
+        assertEquals(2, artwork.requests.size)
+        val launcher = FakeContentLauncher(false)
+        val program = ContentProgram(1, "tv.movies", "Film", "movies://film")
+        assertFalse(launcher.open(program))
+        assertEquals(listOf(program), launcher.opened)
+    }
+}

@@ -350,8 +350,9 @@ class TileBannerScreenshotTest {
     }
 
     // Mirrored, but not the preview's content nor the pictures.
+    // Pin the region so dimensions and file sizes keep Arabic-Indic digits across JDK locale data.
     @Test
-    @Config(qualifiers = "ar-$TV_1080P")
+    @Config(qualifiers = "ar-rEG-$TV_1080P")
     fun tileBannerPickerArabic() {
         picker(*library, image = TileImage(panorama.id, Framing(Fit.FILL, PicturePosition.LEFT)))
             .window.decorView.captureFocused("src/test/screenshots/settings/settings_tile_banner_arabic.png")

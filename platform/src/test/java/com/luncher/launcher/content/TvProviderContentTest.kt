@@ -1,0 +1,492 @@
+package com.luncher.launcher.content
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.media.tv.TvContract
+import android.net.Uri
+import android.os.CancellationSignal
+import android.os.Looper
+import com.luncher.domain.content.ContentAccess
+import com.luncher.domain.content.ContentCatalog
+import com.luncher.domain.content.WatchNextType
+import com.luncher.launcher.outside.OutsideCalls
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+@RunWith(RobolectricTestRunner::class)
+class TvProviderContentTest {
+
+    private val context = RuntimeEnvironment.getApplication()
+    private lateinit var provider: Listings
+    private val calls = OutsideCalls()
+    private val adapter by lazy { TvProviderContent(context, calls) }
+
+    @Before
+    fun install() {
+        provider = Robolectric.setupContentProvider(Listings::class.java, AUTHORITY)
+        shadowOf(context.packageManager).addOrUpdateProvider(ProviderInfo().apply {
+            authority = AUTHORITY
+            packageName = "com.example.listings"
+            name = Listings::class.java.name
+            applicationInfo = context.applicationInfo
+        })
+        shadowOf(context).grantPermissions(PERMISSION)
+    }
+
+    private fun program(id: Any = 1, vararg changes: Pair<String, Any?>): Map<String, Any?> = mapOf(
+        "_id" to id, "package_name" to "com.movies", "title" to "Film", "intent_uri" to "movies://play/$id",
+        "searchable" to 1, "browsable" to 1, "watch_next_type" to 0, "channel_id" to 10,
+    ) + changes
+
+    @Test
+    fun `only reads searchable browsable watch next preview channels and their publishers programs`() {
+        provider.data["watch_next_program"] = listOf(
+            program(1, "last_engagement_time_utc_millis" to 1234L, "last_playback_position_millis" to 400L, "duration_millis" to 1000L),
+            program(2, "searchable" to 0), program(3, "browsable" to 0), program(4, "watch_next_type" to 99),
+        )
+        provider.data["channel"] = listOf(
+            mapOf("_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1, "display_name" to "Films"),
+            mapOf("_id" to 11, "package_name" to "com.movies", "type" to "TYPE_OTHER", "searchable" to 1, "browsable" to 1),
+            mapOf("_id" to 12, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 0, "browsable" to 1),
+            mapOf("_id" to 13, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 0),
+        )
+        provider.data["preview_program"] = listOf(
+            program(5, "weight" to 20), program(6, "package_name" to "com.other"), program(7, "channel_id" to 11),
+            program(8, "searchable" to 0), program(9, "browsable" to 0),
+        )
+        val catalog = contentJob { adapter.read { false } }
+        val watch = catalog.watchNext.single()
+        assertEquals(1L, watch.id)
+        assertEquals(WatchNextType.CONTINUE, watch.watchNextType)
+        assertEquals(1234L, watch.lastEngagementTime)
+        assertEquals(400L, watch.playbackPositionMillis)
+        assertEquals(1000L, watch.durationMillis)
+        val channel = catalog.channels.single()
+        assertEquals("Films", channel.title)
+        assertEquals(listOf(5L), channel.programs.map { it.id })
+        assertEquals(20, channel.programs.single().weight)
+        assertEquals(listOf("watch_next_program", "channel", "preview_program"), provider.queries.toList())
+        assertTrue(provider.onlyOutsideThreads)
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `missing null and malformed columns never turn into valid ids or visibility`() {
+        provider.data["watch_next_program"] = listOf(
+            program("bad"), program(2, "title" to null), program(3, "intent_uri" to ""),
+            program(4, "searchable" to "bad"), program(5, "browsable" to null), program(6, "package_name" to "bad/package"),
+            program(7, "last_engagement_time_utc_millis" to "oops", "last_playback_position_millis" to -1, "duration_millis" to "oops"),
+        )
+        val watch = contentJob { adapter.read { false } }.watchNext.single()
+        assertEquals(7L, watch.id)
+        assertEquals(0L, watch.lastEngagementTime)
+        assertEquals(0L, watch.playbackPositionMillis)
+        assertEquals(0L, watch.durationMillis)
+        provider.columns = arrayOf("_id", "title")
+        assertEquals(ContentCatalog(), contentJob { adapter.read { false } })
+    }
+
+    @Test
+    fun `bounds traversed rows and returned cards even when provider ignores limits`() {
+        provider.data["watch_next_program"] = List(3_000) { program(it) }
+        assertEquals(200, contentJob { adapter.read { false } }.watchNext.size)
+        assertEquals(2_000, provider.watchMoves)
+    }
+
+    @Test
+    fun `bounds channels programs per channel and total preview cards`() {
+        provider.data["channel"] = List(80) { id ->
+            mapOf("_id" to id, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1)
+        }
+        provider.data["preview_program"] = List(80 * 50) { id -> program(id, "channel_id" to id / 50) }
+        val catalog = contentJob { adapter.read { false } }
+        assertEquals(60, catalog.channels.size)
+        assertEquals(600, catalog.channels.sumOf { it.programs.size })
+        assertTrue(catalog.channels.all { it.programs.size <= 40 })
+    }
+
+    @Test
+    fun `no main thread query and no query when cancelled or permission denied`() {
+        assertEquals(ContentCatalog(), adapter.read { false })
+        assertEquals(ContentCatalog(), contentJob { adapter.read { true } })
+        shadowOf(context).denyPermissions(PERMISSION)
+        assertEquals(ContentAccess.PERMISSION_REQUIRED, adapter.access())
+        assertEquals(ContentCatalog(), contentJob { adapter.read { false } })
+        assertTrue(provider.queries.isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [25])
+    fun `below Android Oreo there are no provider queries or observers`() {
+        assertEquals(ContentAccess.UNSUPPORTED, adapter.access())
+        assertEquals(ContentCatalog(), contentJob { adapter.read { false } })
+        adapter.addListener {}
+        adapter.refresh()
+        assertTrue(provider.queries.isEmpty())
+        assertTrue(shadowOf(context.contentResolver).getContentObservers(WATCH_URI).isEmpty())
+    }
+
+    @Test
+    fun `null cursors and provider failures are unavailable but a later read can recover`() {
+        provider.refuse = true
+        assertEquals(ContentCatalog(), contentJob { adapter.read { false } })
+        assertEquals(ContentAccess.UNAVAILABLE, adapter.access())
+        provider.refuse = false
+        provider.nullCursor = true
+        assertEquals(ContentCatalog(), contentJob { adapter.read { false } })
+        assertEquals(ContentAccess.UNAVAILABLE, adapter.access())
+        provider.nullCursor = false
+        contentJob { adapter.read { false } }
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `provider exceptions notify existing listeners of unavailable access on main`() {
+        provider.refuse = true
+        assertFailureNotifiesOnce(adapter)
+    }
+
+    @Test
+    fun `null cursor failures notify existing listeners of unavailable access on main`() {
+        provider.nullCursor = true
+        assertFailureNotifiesOnce(adapter)
+    }
+
+    @Test
+    fun `outside call exhaustion notifies existing listeners without querying the provider`() {
+        assertFailureNotifiesOnce(TvProviderContent(context, OutsideCalls(most = 0)))
+        assertTrue(provider.queries.isEmpty())
+    }
+
+    @Test
+    fun `a successful retry notifies recovery but unchanged successful reads do not notify`() {
+        val observed = mutableListOf<ContentAccess>()
+        adapter.addListener {
+            assertEquals(Looper.getMainLooper(), Looper.myLooper())
+            observed += adapter.access()
+        }
+        provider.refuse = true
+        contentJob { adapter.read { false } }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(ContentAccess.UNAVAILABLE), observed)
+        provider.refuse = false
+        contentJob { adapter.read { false } }
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+        assertEquals(listOf(ContentAccess.UNAVAILABLE), observed)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(ContentAccess.UNAVAILABLE, ContentAccess.AVAILABLE), observed)
+        contentJob { adapter.read { false } }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(ContentAccess.UNAVAILABLE, ContentAccess.AVAILABLE), observed)
+    }
+
+    @Test
+    fun `refresh supersedes a queued failure notification and tells listeners only once`() {
+        val observed = mutableListOf<ContentAccess>()
+        adapter.addListener { observed += adapter.access() }
+        provider.refuse = true
+        contentJob { adapter.read { false } }
+        assertEquals(ContentAccess.UNAVAILABLE, adapter.access())
+        assertTrue(observed.isEmpty())
+        adapter.refresh()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(ContentAccess.AVAILABLE), observed)
+    }
+
+    @Test
+    fun `removing the last listener before failure delivery prevents its callback`() {
+        var told = 0
+        val listener = { told++; Unit }
+        adapter.addListener(listener)
+        provider.refuse = true
+        contentJob { adapter.read { false } }
+        adapter.removeListener(listener)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, told)
+        assertObserverCount(0)
+    }
+
+    @Test
+    fun `explicit refresh clears a transient failure before retry UI checks access without querying main`() {
+        provider.refuse = true
+        contentJob { adapter.read { false } }
+        assertEquals(ContentAccess.UNAVAILABLE, adapter.access())
+        var told = 0
+        adapter.addListener { told++; assertEquals(ContentAccess.AVAILABLE, adapter.access()) }
+        provider.refuse = false
+        provider.data["watch_next_program"] = listOf(program())
+        val queriesBefore = provider.queries.size
+        adapter.refresh()
+        adapter.refresh()
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+        assertEquals(queriesBefore, provider.queries.size)
+        assertEquals(0, told)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, told)
+        assertEquals(1L, contentJob { adapter.read { false } }.watchNext.single().id)
+    }
+
+    @Test
+    fun `refresh attaches existing listeners after permission grant without restarting the screens`() {
+        shadowOf(context).denyPermissions(PERMISSION)
+        var firstCalls = 0
+        var secondCalls = 0
+        val first = { firstCalls++; assertEquals(Looper.getMainLooper(), Looper.myLooper()) }
+        val second = { secondCalls++; Unit }
+        adapter.addListener(first)
+        adapter.addListener(second)
+        assertObserverCount(0)
+        shadowOf(context).grantPermissions(PERMISSION)
+        adapter.refresh()
+        adapter.refresh()
+        adapter.refresh()
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+        assertObserverCount(1)
+        assertTrue(provider.queries.isEmpty())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, firstCalls)
+        assertEquals(1, secondCalls)
+        context.contentResolver.notifyChange(WATCH_URI, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, firstCalls)
+        assertEquals(2, secondCalls)
+        shadowOf(context).denyPermissions(PERMISSION)
+        adapter.refresh()
+        assertEquals(ContentAccess.PERMISSION_REQUIRED, adapter.access())
+        assertObserverCount(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(context).grantPermissions(PERMISSION)
+        adapter.refresh()
+        assertObserverCount(1)
+        adapter.removeListener(first)
+        assertObserverCount(1)
+        adapter.removeListener(second)
+        assertObserverCount(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        // The last refresh's queued notification was removed with the last listener.
+        assertEquals(3, firstCalls)
+        assertEquals(3, secondCalls)
+    }
+
+    @Test
+    fun `refresh and provider notifications are coalesced and no refresh query runs on main`() {
+        var told = 0
+        adapter.addListener { told++ }
+        context.contentResolver.notifyChange(WATCH_URI, null)
+        context.contentResolver.notifyChange(Uri.parse("content://$AUTHORITY/preview_program"), null)
+        adapter.refresh()
+        adapter.refresh()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, told)
+        assertTrue(provider.queries.isEmpty())
+    }
+
+    @Test
+    fun `a read started before refresh cannot restore its stale failure`() {
+        val observed = mutableListOf<ContentAccess>()
+        adapter.addListener { observed += adapter.access() }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        provider.querying = {
+            entered.countDown()
+            check(release.await(2, TimeUnit.SECONDS))
+            throw SecurityException("Transient failure from the old read")
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val read = executor.submit<ContentCatalog> { adapter.read { false } }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            adapter.refresh()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ContentAccess.AVAILABLE), observed)
+            release.countDown()
+            assertEquals(ContentCatalog(), read.get(2, TimeUnit.SECONDS))
+            assertEquals(ContentAccess.AVAILABLE, adapter.access())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ContentAccess.AVAILABLE), observed)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `refresh requires the main thread`() {
+        assertTrue(contentJob { runCatching { adapter.refresh() }.exceptionOrNull() } is IllegalStateException)
+        assertTrue(provider.queries.isEmpty())
+    }
+
+    private fun assertFailureNotifiesOnce(subject: TvProviderContent) {
+        val observed = mutableListOf<ContentAccess>()
+        val listener: () -> Unit = {
+            assertEquals(Looper.getMainLooper(), Looper.myLooper())
+            observed += subject.access()
+        }
+        assertEquals(ContentAccess.AVAILABLE, subject.access())
+        subject.addListener(listener)
+        try {
+            repeat(2) {
+                assertEquals(ContentCatalog(), contentJob { subject.read { false } })
+                assertEquals(ContentAccess.UNAVAILABLE, subject.access())
+                assertTrue(observed.isEmpty())
+            }
+            // A second identical failure must not invalidate the first one's queued delivery.
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ContentAccess.UNAVAILABLE), observed)
+            contentJob { subject.read { false } }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(ContentAccess.UNAVAILABLE), observed)
+        } finally {
+            subject.removeListener(listener)
+        }
+    }
+
+    private fun assertObserverCount(count: Int) {
+        for (path in listOf("watch_next_program", "channel", "preview_program")) {
+            assertEquals(path, count, shadowOf(context.contentResolver).getContentObservers(Uri.parse("content://$AUTHORITY/$path")).size)
+        }
+    }
+
+    @Test
+    fun `cancellation while moving a remote cursor frees the job and closes its late cursor`() {
+        val stopped = AtomicBoolean()
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        provider.data["watch_next_program"] = listOf(program())
+        provider.moving = { stopped.set(true); release.await(2, TimeUnit.SECONDS) }
+        provider.closed = { closed.countDown() }
+        try {
+            assertEquals(ContentCatalog(), contentJob { adapter.read(stopped::get) })
+            assertTrue(provider.signal!!.isCanceled)
+        } finally {
+            release.countDown()
+        }
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `timeout includes cursor movement not only the initial query`() {
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        provider.data["watch_next_program"] = listOf(program())
+        provider.moving = { release.await(2, TimeUnit.SECONDS) }
+        provider.closed = { closed.countDown() }
+        try {
+            val limited = TvProviderContent(context, calls, 100)
+            assertEquals(ContentCatalog(), contentJob { limited.read { false } })
+            assertEquals(ContentAccess.UNAVAILABLE, limited.access())
+            assertTrue(provider.signal!!.isCanceled)
+        } finally {
+            release.countDown()
+        }
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `observes on main only between first and last listener`() {
+        val resolver = context.contentResolver
+        var firstCalls = 0
+        var secondCalls = 0
+        val first = { firstCalls++; assertEquals(Looper.getMainLooper(), Looper.myLooper()) }
+        val second = { secondCalls++; Unit }
+        adapter.addListener(first)
+        adapter.addListener(first)
+        adapter.addListener(second)
+        for (path in listOf("watch_next_program", "channel", "preview_program")) {
+            assertEquals(1, shadowOf(resolver).getContentObservers(Uri.parse("content://$AUTHORITY/$path")).size)
+        }
+        resolver.notifyChange(WATCH_URI, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, firstCalls)
+        assertEquals(1, secondCalls)
+        adapter.removeListener(first)
+        assertFalse(shadowOf(resolver).getContentObservers(WATCH_URI).isEmpty())
+        adapter.removeListener(second)
+        assertTrue(shadowOf(resolver).getContentObservers(WATCH_URI).isEmpty())
+    }
+
+    class Listings : ContentProvider() {
+        val data = mutableMapOf<String, List<Map<String, Any?>>>()
+        val queries = CopyOnWriteArrayList<String>()
+        var columns: Array<String>? = null
+        var refuse = false
+        var nullCursor = false
+        var moving: (() -> Unit)? = null
+        var querying: (() -> Unit)? = null
+        var closed: (() -> Unit)? = null
+        @Volatile var signal: CancellationSignal? = null
+        @Volatile var onlyOutsideThreads = true
+        @Volatile var watchMoves = 0
+
+        override fun onCreate() = true
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? =
+            query(uri, projection, selection, selectionArgs, sortOrder, null)
+
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?, cancellationSignal: CancellationSignal?): Cursor? {
+            check(selection == null && selectionArgs == null && sortOrder == null) { "AOSP rejects selection for this reader" }
+            check(uri.query == null)
+            onlyOutsideThreads = onlyOutsideThreads && Thread.currentThread().name.startsWith("luncher-outside-")
+            signal = cancellationSignal
+            val path = uri.lastPathSegment!!
+            queries += path
+            val supported = when (path) {
+                "channel" -> CHANNEL_COLUMNS
+                "watch_next_program" -> BASE_COLUMNS + setOf(TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE, TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS)
+                "preview_program" -> BASE_COLUMNS + setOf(TvContract.PreviewPrograms.COLUMN_CHANNEL_ID, TvContract.PreviewPrograms.COLUMN_WEIGHT)
+                else -> error("Not a public content table")
+            }
+            check(projection != null && projection.all { it in supported }) { "Unsupported provider column" }
+            querying?.invoke()
+            if (refuse) throw SecurityException("Provider unavailable")
+            if (nullCursor) return null
+            val names = columns ?: projection.map { it }.toTypedArray()
+            return object : MatrixCursor(names) {
+                override fun onMove(oldPosition: Int, newPosition: Int): Boolean {
+                    if (path == "watch_next_program") { watchMoves++; moving?.invoke() }
+                    return true
+                }
+                override fun close() { super.close(); closed?.invoke() }
+            }.apply {
+                for (row in data[path].orEmpty()) addRow(names.map { row[it] }.toTypedArray())
+            }
+        }
+        override fun getType(uri: Uri) = "vnd.android.cursor.dir/test"
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = error("read-only")
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = error("read-only")
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = error("read-only")
+    }
+
+    private companion object {
+        const val AUTHORITY = "android.media.tv"
+        const val PERMISSION = "android.permission.READ_TV_LISTINGS"
+        val WATCH_URI: Uri = Uri.parse("content://$AUTHORITY/watch_next_program")
+        val BASE_COLUMNS = setOf(
+            TvContract.PreviewPrograms._ID, TvContract.PreviewPrograms.COLUMN_PACKAGE_NAME,
+            TvContract.PreviewPrograms.COLUMN_TITLE, TvContract.PreviewPrograms.COLUMN_INTENT_URI,
+            TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI, TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI,
+            TvContract.PreviewPrograms.COLUMN_SEARCHABLE, TvContract.PreviewPrograms.COLUMN_BROWSABLE,
+            TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS,
+        )
+        val CHANNEL_COLUMNS = setOf(
+            TvContract.Channels._ID, TvContract.Channels.COLUMN_PACKAGE_NAME, TvContract.Channels.COLUMN_DISPLAY_NAME,
+            TvContract.Channels.COLUMN_TYPE, TvContract.Channels.COLUMN_SEARCHABLE, TvContract.Channels.COLUMN_BROWSABLE,
+        )
+    }
+}

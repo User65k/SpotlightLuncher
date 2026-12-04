@@ -126,6 +126,35 @@ class OutsideCallsTest {
     }
 
     @Test
+    fun `a jobs cancellation predicate ends a blocked call without interrupting it`() {
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        val entered = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        try {
+            ended(Reason.STOPPED) {
+                calls.call(stop, 5_000, close = { _: String -> closed.countDown() }, stopped = cancelled::get) {
+                    entered.countDown()
+                    cancelled.set(true)
+                    hanging()
+                }
+            }
+            assertEquals(0L, entered.count)
+            assertEquals(1, calls.aliveCount)
+        } finally {
+            answer.countDown()
+        }
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `a stopped predicate starts no outside thread`() {
+        var ran = false
+        ended(Reason.STOPPED) { calls.call(stop, 5_000, close = {}, stopped = { true }) { ran = true } }
+        assertFalse(ran)
+        assertEquals(0, calls.aliveCount)
+    }
+
+    @Test
     fun `its bound is 10`() {
         assertEquals(10, OutsideCalls.MOST)
     }

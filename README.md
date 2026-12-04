@@ -2,7 +2,7 @@
   <img src="docs/images/readme-banner.png" alt="Luncher" width="100%">
 </p>
 
-<p align="center"><b>A zero-permission, lightweight and customizable Android TV launcher that starts instantly.</b></p>
+<p align="center"><b>A lightweight and customizable Android TV launcher with an optional content feed.</b></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/APK-~310_KB-blue" alt="APK ~310 KB">
@@ -10,6 +10,8 @@
   <a href="https://github.com/CVasilakis/luncher/releases/latest"><img src="https://img.shields.io/github/v/release/CVasilakis/luncher?logo=github" alt="GitHub release"></a>
   <img src="https://img.shields.io/badge/Android_TV-5.1%2B-3DDC84?logo=android&logoColor=white" alt="Android TV 5.1+">
 </p>
+
+<p align="center">This fork exists solely to add the Watch Next API and Content Channels to upstream.</p>
 
 <p align="center">It's made with privacy and performance in mind, to run smoothly even on old and weak Android TV devices, and still gives you plenty of customization options to shape it to your taste.</p>
 
@@ -40,6 +42,11 @@
 - [x] Set your own custom banners for app tiles (transparency supported)
 - [x] Pick an accent color and a dark or light theme for menus and settings
 
+**This Fork**
+
+- [x] Optional Watch Next with source-app and content-type filters (Android 8.0+)
+- [x] App content channels with independent per-app toggles (Android 8.0+)
+
 **On the way**
 
 - [ ] More appearance settings: tile size, spacing and much more
@@ -56,8 +63,39 @@ Have an idea? Suggest it in the [issues](https://github.com/CVasilakis/luncher/i
 ## Design principles
 
 - **Instant startup** and **minimal memory usage**, with no background services.
-- **Offline by design:** no internet, no ads, no tracking, no accounts.
+- **Offline app grid:** no account or tracking service. Optional TV content can load posters from the publishing apps' image URLs.
 - **No frameworks or dependencies:** just plain Kotlin.
+- **No APP Specific Features:** no special support for any app, just a generic android APIs.
+
+## Watch Next and app channels
+
+The existing app grid stays in place. In **Settings → TV content**, allow access to TV listings,
+then enable Watch Next, app channels, or both. Each has independent source-app toggles; Watch
+Next also has Continue watching, Next episode, New, and Watchlist filters. Both features are off
+by default, and require Android 8.0 or newer with a compatible TV listings provider.
+
+Only content the source apps publish and make readable can appear. This is not access to a
+streaming service's whole catalog, and some apps publish nothing a third-party launcher can read.
+Selecting a card opens its publishing app, which handles playback, sign-in and subscriptions.
+Hiding an app also hides its published cards.
+
+Posters load asynchronously for visible cards, with accessible local artwork or the app's image
+as a placeholder. Missing, refused or failed artwork keeps that fallback. Remote image requests
+disclose the device's IP address and the requested image URL to the image host. Luncher adds no
+account, analytics or tracking service. Turning off both content features stops these requests;
+the app grid and picture library still work offline. Encrypted HTTPS is supported; devices that
+block cleartext HTTP retain the placeholder for those URLs.
+
+TV listings access is requested only from the content settings. Being the default home app does
+not itself grant it. Firmware that does not offer a working permission prompt may need an ADB
+grant, if its provider supports the standard permission:
+
+```bash
+adb shell pm grant com.luncher.launcher android.permission.READ_TV_LISTINGS
+```
+
+For a debug build use `com.luncher.launcher.debug`. This grant does not expose private or
+non-searchable listings, and cannot add a missing TV provider.
 
 ## Install
 
