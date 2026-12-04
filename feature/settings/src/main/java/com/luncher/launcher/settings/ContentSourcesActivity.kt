@@ -12,6 +12,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.ListView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
 import com.luncher.domain.content.ChannelId
@@ -61,6 +63,7 @@ class ContentSourcesActivity : Activity() {
     private val theme by lazy {
         ScreenTheme(graph.appearanceSettings) {
             checkNotNull(window).stylePanel(it)
+            list.style(it)
             list.invalidateViews()
         }
     }
@@ -84,6 +87,7 @@ class ContentSourcesActivity : Activity() {
         list.adapter = adapter
         list.setOnItemClickListener { _, _, position, _ -> change(rows[position]) }
         window.stylePanel(theme.roles)
+        list.style(theme.roles)
         // Android 16 sends Back here instead of onBackPressed for apps targeting it.
         if (Build.VERSION.SDK_INT >= 36) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
@@ -138,7 +142,7 @@ class ContentSourcesActivity : Activity() {
     private fun readAccess() {
         access = if (Build.VERSION.SDK_INT < 26) ContentAccess.UNSUPPORTED else content.access()
         if (access == ContentAccess.AVAILABLE) denied = false
-        adapter.notifyDataSetChanged()
+        showRows()
     }
 
     private fun readApps() {
@@ -173,18 +177,19 @@ class ContentSourcesActivity : Activity() {
         val pageRows: List<Row> = when (page) {
             Page.ROOT -> buildList<Row> {
                 add(Row.Access)
-                add(Row.WatchNext)
                 add(Row.Channels)
+                add(Row.Folder(Page.CHANNELS))
+                add(Row.WatchNext)
                 WatchNextType.entries.forEach { add(Row.Type(it)) }
                 add(Row.Folder(Page.WATCH_NEXT))
-                add(Row.Folder(Page.CHANNELS))
             }
             Page.WATCH_NEXT -> watchNextSources(catalog, sourceNames, packageName, Locale.getDefault())
                 .map { Row.Source(it.packageName, it.label) }
             Page.CHANNELS -> channels().map { Row.Channel(it) }
         }
         rows = pageRows.ifEmpty { listOf(Row.Empty) }
-        if (rows.none { it is Row.Channel && it.channel.identity == moving }) moving = null
+        if (!preferences.channelsEnabled || rows.none { it is Row.Channel && it.channel.identity == moving }) moving = null
+        list.showSections = page == Page.ROOT
         findViewById<TextView>(R.id.settings_content_title).setText(when (page) {
             Page.ROOT -> R.string.settings_content
             Page.WATCH_NEXT -> R.string.settings_content_watch_next_sources
@@ -199,7 +204,10 @@ class ContentSourcesActivity : Activity() {
         adapter.notifyDataSetChanged()
         val key = moving?.let { "channel:${it.packageName}:${it.id}" } ?: selected
         val position = rows.indexOfFirst { it.key == key }
-        val selection = if (position >= 0) position else 0
+        val from = position.coerceAtLeast(0)
+        val selection = (from until rows.size).firstOrNull { enabled(rows[it]) }
+            ?: (from - 1 downTo 0).firstOrNull { enabled(rows[it]) }
+            ?: ListView.INVALID_POSITION
         if (moving != null) list.selectMoved(selection) else list.setSelection(selection)
     }
 
@@ -255,8 +263,8 @@ class ContentSourcesActivity : Activity() {
                 if (key == KeyEvent.KEYCODE_DPAD_LEFT && page != Page.ROOT) back()
                 else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     when (val row = rows.getOrNull(list.selectedItemPosition)) {
-                        is Row.Folder -> open(row.page)
-                        is Row.Channel -> { moving = row.channel.identity; showRows() }
+                        is Row.Folder -> if (enabled(row, settings.read())) open(row.page)
+                        is Row.Channel -> if (enabled(row, settings.read())) { moving = row.channel.identity; showRows() }
                         else -> Unit
                     }
                 }
@@ -268,20 +276,21 @@ class ContentSourcesActivity : Activity() {
 
     private fun change(row: Row) {
         if (!started) return
+        val stored = settings.read()
+        if (!enabled(row, stored)) return
         if (row is Row.Folder) { open(row.page); return }
         if (row == Row.Empty) return
         if (row == Row.Access) {
             if (requestingPermission) return
             when (access) {
-                ContentAccess.AVAILABLE -> explainAccess(R.string.settings_content_hint, offerRetry = false)
+                ContentAccess.AVAILABLE -> Unit
                 ContentAccess.UNSUPPORTED -> explainAccess(R.string.settings_content_unsupported, offerRetry = false)
                 ContentAccess.PERMISSION_REQUIRED, ContentAccess.UNAVAILABLE -> retryAccess()
             }
             return
         }
-        // Preferences can be prepared without access, including on unsupported devices. Only the
-        // access action requests permission; reading at input also keeps another screen's changes.
-        val stored = settings.read()
+        // Masters can be prepared without access. Only the access action requests permission;
+        // reading at input also keeps another screen's changes.
         val next = when (row) {
             Row.Access -> stored
             Row.WatchNext -> stored.copy(watchNextEnabled = !stored.watchNextEnabled)
@@ -392,7 +401,18 @@ class ContentSourcesActivity : Activity() {
         is Row.Folder, Row.Empty -> false
     }
 
+    private fun enabled(row: Row, stored: ContentPreferences = preferences): Boolean = when (row) {
+        Row.Access -> access != ContentAccess.AVAILABLE
+        Row.WatchNext, Row.Channels -> true
+        is Row.Type, is Row.Source -> stored.watchNextEnabled
+        is Row.Channel -> stored.channelsEnabled
+        is Row.Folder -> if (row.page == Page.CHANNELS) stored.channelsEnabled else stored.watchNextEnabled
+        Row.Empty -> false
+    }
+
     private inner class Rows : BaseAdapter() {
+        override fun areAllItemsEnabled() = false
+        override fun isEnabled(position: Int) = enabled(rows[position])
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
         override fun getItemId(position: Int) = position.toLong()
@@ -403,14 +423,45 @@ class ContentSourcesActivity : Activity() {
                 .also { rowHeights = it }
             heights.apply(view)
             val row = rows[position]
-            view.findViewById<TextView>(R.id.settings_content_label).text = title(row)
-            view.findViewById<TextView>(R.id.settings_content_detail).text = detail(row)
-            view.findViewById<TextView>(R.id.settings_content_value).apply {
-                visibility = if (row == Row.Empty || (row == Row.Access && access != ContentAccess.PERMISSION_REQUIRED && access != ContentAccess.UNAVAILABLE)) View.GONE else View.VISIBLE
+            val enabled = enabled(row)
+            view.isEnabled = enabled
+            val textAlpha = if (enabled) 1f else DISABLED_ALPHA
+            val accessStatus = row == Row.Access && access != ContentAccess.UNSUPPORTED
+            val label = view.findViewById<TextView>(R.id.settings_content_label)
+            label.text = title(row)
+            label.alpha = textAlpha
+            // Status replaces the supporting line, rather than squeezing the title beside a
+            // long translated badge. Keep one row height and reset this when a row is recycled.
+            (view as LinearLayout).orientation = if (accessStatus) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            (label.parent as View).layoutParams = (label.parent as View).layoutParams.let {
+                (it as LinearLayout.LayoutParams).apply {
+                    width = if (accessStatus) ViewGroup.LayoutParams.MATCH_PARENT else 0
+                    weight = if (accessStatus) 0f else 1f
+                }
+            }
+            view.findViewById<TextView>(R.id.settings_content_detail).apply {
+                text = detail(row)
+                alpha = textAlpha
+                visibility = if (accessStatus) View.GONE else View.VISIBLE
+            }
+            view.findViewById<Chip>(R.id.settings_content_value).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginStart = if (accessStatus) 0
+                    else resources.getDimensionPixelSize(R.dimen.settings_appearance_value_gap)
+                alpha = if (row == Row.Access) 1f else textAlpha
+                status = if (row != Row.Access) null else when (access) {
+                    ContentAccess.PERMISSION_REQUIRED -> Chip.Status.NOT_GRANTED
+                    ContentAccess.AVAILABLE -> Chip.Status.ALLOWED
+                    else -> null
+                }
+                visibility = if (row == Row.Empty || (row == Row.Access && access == ContentAccess.UNSUPPORTED)) View.GONE else View.VISIBLE
                 setText(if (row is Row.Folder) R.string.settings_content_open
                 else if (row is Row.Channel && row.channel.identity == moving) R.string.settings_content_move
                 else if (row == Row.Access) {
-                    if (access == ContentAccess.PERMISSION_REQUIRED) R.string.settings_content_allow else R.string.settings_content_retry
+                    when (access) {
+                        ContentAccess.PERMISSION_REQUIRED -> R.string.settings_content_denied
+                        ContentAccess.AVAILABLE -> R.string.settings_content_allowed
+                        else -> R.string.settings_content_retry
+                    }
                 } else if (checked(row)) R.string.settings_appearance_on else R.string.settings_appearance_off)
             }
             view.styleAll(theme.roles)
@@ -439,6 +490,7 @@ class ContentSourcesActivity : Activity() {
     private companion object {
         const val TV_LISTINGS_PERMISSION = "android.permission.READ_TV_LISTINGS"
         const val TV_LISTINGS_REQUEST = 1
+        const val DISABLED_ALPHA = 0.38f
     }
 }
 

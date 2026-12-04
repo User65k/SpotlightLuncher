@@ -196,10 +196,13 @@ there, and the last app comes up whole, no longer faded, before it's selected.
 ### TV content
 
 TV content (`ContentSourcesActivity`) is a side sheet in the settings panel's place, with the
-same theme, RTL content, gear-side placement and short fade as Hide apps. Watch Next and App
-channels are independent master switches, both off by default. Below them are Watch Next's
-Continue watching, Next episode, New content and Watchlist types, all allowed by default, then
-two folders: Watch Next apps and Channels. OK or Right opens one in the same sheet; Left or
+same theme, RTL content, gear-side placement and short fade as Hide apps. TV listings comes
+first, then App channels and its Channels folder, then Watch Next, its Continue watching, Next
+episode, New content and Watchlist types, and its Watch Next apps folder. Separators in the
+list's existing gaps divide access, channels and Watch Next without changing row heights.
+The two masters are independent and off by default; types are all allowed by default. An off
+master dims and disables its types and source selection without clearing their choices. The
+remote skips disabled rows. OK or Right opens an enabled folder in the same sheet; Left or
 Back returns to its folder without closing the activity. The current submenu survives recreation.
 
 Watch Next apps lists only packages that actually publish readable Watch Next entries, once per
@@ -215,21 +218,24 @@ on the channel just moved, not its neighbor. The domain owns publisher selection
 their saved choices and order for when they return.
 
 Every toggle is saved immediately through `ContentSettings`; turning off a master preserves its
-types, source filters, individual channel choices and row order. Masters and type filters remain
-editable when access is missing, the provider is unavailable, or the device is unsupported. A
-source submenu then explains the missing access instead of inventing installed-app sources. Turning a
+types, source filters, individual channel choices and row order. Masters remain editable when access is missing, the provider is unavailable, or the device is
+unsupported; type filters remain editable while Watch Next is on. An enabled source submenu
+then explains the missing access instead of inventing installed-app sources. Turning a
 master on never grants access or requests permission. These choices affect Luncher only, not
 another launcher's settings or the publishing app. The hint explains that only content apps publish can
 appear: allowing a source cannot make a private catalog available. The list uses `LookAheadListView`
 in a `ScrollFrame`, recycling equal-height `ListEntry` rows with a context line and On/Off chip.
 `ContentRowHeights` reserves the same text heights for all labels, publisher names, reorder chips and
-access states before the list measures its first row, including their fallback fonts. Its minimum
+access states and status chips before the list measures its first row, including their fallback fonts. Its minimum
 row height leaves enough spare room for the list's whole-row fitting to squeeze without cutting
 text. Access and its action scroll with the preferences, leaving the short sheet room for its rows.
 
 The first row shows `TvContent.access`: unsupported before Android 8.0, permission needed,
-available or unavailable. Only OK on its Allow action (or an explicit Retry in the recovery
-dialog) requests `android.permission.READ_TV_LISTINGS`, on API 26 and later. Neither opening the
+available or unavailable. A red Not granted chip marks missing permission; OK on the row (or
+an explicit Retry in the recovery dialog) requests `android.permission.READ_TV_LISTINGS`, on
+API 26 and later. Once access is available, the row is dimmed and disabled, with its green
+Allowed chip kept at full opacity. The chip replaces the supporting line below the title, so a
+long translated status does not crowd the title. Neither opening the
 panel nor enabling a master prompts. Refusal explains how to check the device's app permissions,
 and that some devices do not grant the permission to other launchers. An unavailable provider
 has Retry and guidance to check the device's TV services, including that some devices provide

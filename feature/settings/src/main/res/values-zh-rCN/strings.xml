@@ -24,6 +24,7 @@
     <string name="settings_content_watchlist">待看清单</string>
     <string name="settings_content_listings">电视内容列表</string>
     <string name="settings_content_available">可用</string>
+    <string name="settings_content_allowed">已允许</string>
     <string name="settings_content_permission">需要权限</string>
     <string name="settings_content_denied">未授予权限</string>
     <string name="settings_content_unsupported">需要 Android 8.0+</string>

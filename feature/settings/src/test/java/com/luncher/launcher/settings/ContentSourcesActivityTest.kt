@@ -1,6 +1,10 @@
 package com.luncher.launcher.settings
 
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
@@ -43,6 +47,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import com.luncher.launcher.ui.R as UiR
 
@@ -131,9 +136,12 @@ class ContentSourcesActivityTest {
         assertTrue("No row $label / $detail", position >= 0)
         list().performItemClick(row(position), position, list().adapter.getItemId(position))
     }
-    private fun ContentSourcesActivity.press(key: Int) {
+    private fun ContentSourcesActivity.pressWithoutFrame(key: Int) {
         dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
         dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+    }
+    private fun ContentSourcesActivity.press(key: Int) {
+        pressWithoutFrame(key)
         shadowOf(Looper.getMainLooper()).idle()
     }
     private fun finishLoad() { jobs.runAll(); shadowOf(Looper.getMainLooper()).idle() }
@@ -156,10 +164,10 @@ class ContentSourcesActivityTest {
         val activity = start().get()
 
         assertEquals(ContentPreferences(), stored.read())
-        assertEquals(listOf("Off", "Off"), activity.rows().drop(1).take(2).map { it.value() })
-        assertEquals(listOf("Continue watching", "Next episode", "New content", "Watchlist"), activity.rows().drop(3).take(4).map { it.label() })
-        assertTrue(activity.rows().drop(3).take(4).all { it.value() == "On" })
-        assertEquals(listOf("Watch Next apps", "Channels"), activity.rows().drop(7).map { it.label() })
+        assertEquals(listOf("TV listings", "App channels", "Channels", "Watch Next", "Continue watching",
+            "Next episode", "New content", "Watchlist", "Watch Next apps"), activity.rows().map { it.label() })
+        assertEquals(listOf("Off", "Off"), listOf(activity.row(1).value(), activity.row(3).value()))
+        assertTrue(activity.rows().drop(4).take(4).all { it.value() == "On" })
         assertEquals(0, provider.reads)
         assertEquals(0, jobs.pending)
         assertEquals(0, saves)
@@ -168,16 +176,314 @@ class ContentSourcesActivityTest {
         assertTrue(activity.findViewById<TextView>(R.id.settings_content_hint).text.contains("published by apps"))
     }
 
+    private fun View.alphaIn(row: View): Float {
+        var result = alpha
+        var ancestor = if (this === row) null else parent as? View
+        while (ancestor != null) {
+            result *= ancestor.alpha
+            if (ancestor === row) break
+            ancestor = ancestor.parent as? View
+        }
+        return result
+    }
+
+    private fun assertRowAlpha(row: View, expected: Float) {
+        for (id in listOf(R.id.settings_content_label, R.id.settings_content_detail, R.id.settings_content_value)) {
+            assertEquals("${row.label()} / $id", expected, row.findViewById<View>(id).alphaIn(row), 0.001f)
+        }
+    }
+
     @Test
-    fun `status rows remain selectable so whole-row arrow navigation has no disabled gap`() {
+    fun `only granted access and children of disabled masters are nonselectable and dimmed`() {
         val activity = start().get()
         for (state in ContentAccess.entries) {
             access = state
             contentListeners.toList().forEach { it() }
-            assertTrue(activity.list().adapter.areAllItemsEnabled())
-            assertTrue((0 until activity.list().count).all { activity.list().adapter.isEnabled(it) })
+            for (channels in listOf(false, true)) for (watchNext in listOf(false, true)) {
+                stored.save(ContentPreferences(channelsEnabled = channels, watchNextEnabled = watchNext))
+                val adapter = activity.list().adapter
+                val expected = listOf(state != ContentAccess.AVAILABLE, true, channels, true) + List(5) { watchNext }
+                assertFalse(adapter.areAllItemsEnabled())
+                assertEquals("enabled with $state, channels=$channels, Watch Next=$watchNext",
+                    expected, (0 until adapter.count).map { adapter.isEnabled(it) })
+                for (position in 1 until adapter.count) {
+                    val row = activity.row(position)
+                    assertEquals("${row.label()} enabled", expected[position], row.isEnabled)
+                    assertRowAlpha(row, if (expected[position]) 1f else 0.38f)
+                }
+                val accessRow = activity.row(0)
+                assertEquals(expected[0], accessRow.isEnabled)
+                for (id in listOf(R.id.settings_content_label, R.id.settings_content_detail)) {
+                    assertEquals(if (expected[0]) 1f else 0.38f, accessRow.findViewById<View>(id).alphaIn(accessRow), 0.001f)
+                }
+                assertEquals(1f, accessRow.findViewById<View>(R.id.settings_content_value).alphaIn(accessRow), 0.001f)
+            }
         }
+        assertEquals(0, refreshes)
         assertNull(shadowOf(activity).lastRequestedPermission)
+    }
+
+    @Test
+    fun `launch selects App channels only when access is granted and TV listings otherwise`() {
+        for (state in ContentAccess.entries) {
+            access = state
+            val controller = start()
+            val activity = controller.get()
+            assertTrue(activity.list().requestFocusFromTouch())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("first selection with $state", if (state == ContentAccess.AVAILABLE) 1 else 0,
+                activity.list().selectedItemPosition)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun `granting access moves its selection to App channels without activating it`() {
+        access = ContentAccess.PERMISSION_REQUIRED
+        val activity = start().get()
+        assertTrue(activity.list().requestFocusFromTouch())
+        activity.list().setSelection(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        access = ContentAccess.AVAILABLE
+        contentListeners.toList().forEach { it() }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, activity.list().selectedItemPosition)
+        assertEquals(ContentPreferences(), stored.read())
+        activity.click("TV listings")
+        assertEquals(0, refreshes)
+        assertNull(ShadowDialog.getLatestDialog())
+    }
+
+    @Test
+    fun `disabled root children ignore direct clicks and Right without changing saved choices`() {
+        val initial = ContentPreferences(watchNextTypes = setOf(WatchNextType.NEXT),
+            disabledWatchNextSources = setOf("com.example.movies"),
+            channelOverrides = mapOf(movieChannel to false), channelOrder = listOf(movieChannel))
+        stored.save(initial)
+        val activity = start().get()
+        assertTrue(activity.list().requestFocusFromTouch())
+        for (position in listOf(2, 4, 5, 6, 7, 8)) {
+            activity.click(activity.row(position).label())
+            activity.list().setSelection(position)
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            assertEquals(9, activity.list().count)
+            assertEquals(initial, stored.read())
+        }
+        assertEquals(0, saves)
+        assertEquals(0, jobs.pending)
+        assertEquals(0, provider.reads)
+        assertNull(shadowOf(activity).lastRequestedPermission)
+    }
+
+    @Test
+    fun `access chips stay red or green at full strength through focus recycling and theme changes`() {
+        access = ContentAccess.PERMISSION_REQUIRED
+        val activity = start().get()
+        val graph = (RuntimeEnvironment.getApplication() as SettingsTestApplication).graph as TestSettingsGraph
+        var recycled: View? = null
+        for (mode in ThemeMode.entries) {
+            graph.appearanceSettings.write(Appearance(theme = ThemeAppearance(mode = mode)))
+            shadowOf(Looper.getMainLooper()).idle()
+            for (state in listOf(ContentAccess.PERMISSION_REQUIRED, ContentAccess.AVAILABLE)) {
+                access = state
+                contentListeners.toList().forEach { it() }
+                val row = activity.list().adapter.getView(0, recycled, activity.list())
+                val chip = row.findViewById<TextView>(R.id.settings_content_value)
+                assertEquals(View.VISIBLE, chip.visibility)
+                assertEquals(activity.getString(if (state == ContentAccess.AVAILABLE) R.string.settings_content_allowed
+                    else R.string.settings_content_denied), chip.text.toString())
+                assertEquals(1f, chip.alphaIn(row), 0.001f)
+                for (selected in listOf(false, true)) {
+                    row.isSelected = selected
+                    val fill = (chip.background.current as GradientDrawable).color!!.defaultColor
+                    assertTrue("$state chip keeps its status color, selected=$selected, mode=$mode",
+                        listOf(chip.currentTextColor, fill).any { color ->
+                            if (state == ContentAccess.AVAILABLE) Color.green(color) > maxOf(Color.red(color), Color.blue(color))
+                            else Color.red(color) > maxOf(Color.green(color), Color.blue(color))
+                        })
+                }
+                val master = activity.list().adapter.getView(1, row, activity.list())
+                master.isSelected = false
+                assertRowAlpha(master, 1f)
+                val masterChip = master.findViewById<TextView>(R.id.settings_content_value)
+                assertEquals("Off", masterChip.text.toString())
+                val roles = colorRoles(ThemeAppearance(mode = mode))
+                assertEquals(roles.onSurface, masterChip.currentTextColor)
+                assertEquals(roles.surfaceHighest, (masterChip.background.current as GradientDrawable).color!!.defaultColor)
+                master.isSelected = true
+                assertEquals(roles.inverseOnSurface, masterChip.currentTextColor)
+                recycled = master
+            }
+        }
+        assertEquals(0, refreshes)
+        assertNull(shadowOf(activity).lastRequestedPermission)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `only the gaps before App channels and Watch Next draw separators without adding rows or height`() {
+        access = ContentAccess.PERMISSION_REQUIRED
+        stored.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+        val activity = start().get()
+        val list = activity.list()
+        val width = activity.resources.getDimensionPixelSize(R.dimen.settings_sheet_width)
+        // Access stacks its status instead of a supporting line. Its shared natural height
+        // must still fit every horizontal row, without separators reserving any extra height.
+        val probe = activity.row(0)
+        probe.measure(View.MeasureSpec.makeMeasureSpec(width - list.paddingLeft - list.paddingRight, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val height = probe.measuredHeight * list.count + list.dividerHeight * (list.count - 1) + list.paddingTop + list.paddingBottom
+        list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        list.layout(0, 0, width, height)
+        assertEquals(9, list.count)
+        assertEquals(9, list.childCount)
+        assertEquals(probe.measuredHeight, list.getChildAt(0).height)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            list.draw(Canvas(bitmap))
+            for (position in 1 until list.count) {
+                val before = list.getChildAt(position - 1)
+                val after = list.getChildAt(position)
+                assertEquals(probe.measuredHeight, after.height)
+                assertEquals("gap before ${after.label()}", list.dividerHeight, after.top - before.bottom)
+                val y = (before.bottom + after.top) / 2
+                assertEquals("separator before ${after.label()}", position == 1 || position == 3,
+                    Color.alpha(bitmap.getPixel(width / 2, y)) > 0)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun `turning masters off keeps their selection and every child choice for re-enabling`() {
+        val initial = ContentPreferences(watchNextEnabled = true, channelsEnabled = true,
+            watchNextTypes = setOf(WatchNextType.NEXT), disabledWatchNextSources = setOf("com.example.movies"),
+            disabledChannelSources = setOf("absent.app"), channelOverrides = mapOf(movieChannel to false),
+            channelOrder = listOf(ChannelId("com.example.news", 1), movieChannel))
+        stored.save(initial)
+        val activity = start().get()
+        assertTrue(activity.list().requestFocusFromTouch())
+        for ((position, label) in listOf(1 to "App channels", 3 to "Watch Next")) {
+            activity.list().setSelection(position)
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.click(label, "Show on home screen")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(position, activity.list().selectedItemPosition)
+            assertEquals(if (position == 1) initial.copy(channelsEnabled = false)
+                else initial.copy(watchNextEnabled = false), stored.read())
+            val children = if (position == 1) listOf(2) else (4..8).toList()
+            for (child in children) {
+                assertFalse(activity.list().adapter.isEnabled(child))
+                assertRowAlpha(activity.row(child), 0.38f)
+            }
+            activity.click(label, "Show on home screen")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(position, activity.list().selectedItemPosition)
+            assertEquals(initial, stored.read())
+            for (child in children) assertTrue(activity.list().adapter.isEnabled(child))
+        }
+        assertEquals(listOf("Off", "On", "Off", "Off"), activity.rows().drop(4).take(4).map { it.value() })
+        activity.openSources()
+        assertEquals("Off", activity.rows().first().value())
+        activity.root()
+        activity.openSources(channels = true)
+        assertEquals(listOf("Headlines", "Picks", "Classics"), activity.rows().map { it.label() })
+        assertEquals("Off", activity.rows()[1].value())
+    }
+
+    @Test
+    fun `an open submenu disables its publishers when its master changes and ignores click OK and Right`() {
+        val initial = ContentPreferences(watchNextEnabled = true, channelsEnabled = true,
+            disabledWatchNextSources = setOf("com.example.movies"), channelOverrides = mapOf(movieChannel to false))
+        stored.save(initial)
+        val activity = start().get()
+        for (channels in listOf(false, true)) {
+            activity.openSources(channels)
+            assertTrue(activity.list().requestFocusFromTouch())
+            activity.list().setSelection(0)
+            shadowOf(Looper.getMainLooper()).idle()
+            val labels = activity.rows().map { it.label() }
+            val values = activity.rows().map { it.value() }
+            val disabled = if (channels) initial.copy(channelsEnabled = false) else initial.copy(watchNextEnabled = false)
+            stored.save(disabled)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(activity.list().adapter.areAllItemsEnabled())
+            assertTrue((0 until activity.list().count).none { activity.list().adapter.isEnabled(it) })
+            assertTrue(activity.list().selectedItemPosition < 0)
+            for (row in activity.rows()) {
+                assertFalse(row.isEnabled)
+                assertRowAlpha(row, 0.38f)
+                activity.click(row.label())
+            }
+            activity.press(KeyEvent.KEYCODE_DPAD_CENTER)
+            activity.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            activity.press(KeyEvent.KEYCODE_DPAD_DOWN)
+            assertEquals(disabled, stored.read())
+            assertEquals(labels, activity.rows().map { it.label() })
+            assertEquals(values, activity.rows().map { it.value() })
+            stored.save(initial)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue((0 until activity.list().count).all { activity.list().adapter.isEnabled(it) })
+            activity.rows().forEach { assertRowAlpha(it, 1f) }
+            activity.root()
+        }
+        assertEquals(0, saves)
+    }
+
+    @Test
+    fun `disabling a master elsewhere moves a selected child to a selectable row`() {
+        stored.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+        val activity = start().get()
+        assertTrue(activity.list().requestFocusFromTouch())
+        activity.list().setSelection(2)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, activity.list().selectedItemPosition)
+        stored.save(stored.read().copy(channelsEnabled = false))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(3, activity.list().selectedItemPosition)
+        activity.list().setSelection(4)
+        shadowOf(Looper.getMainLooper()).idle()
+        stored.save(stored.read().copy(watchNextEnabled = false))
+        shadowOf(Looper.getMainLooper()).idle()
+        val selected = activity.list().selectedItemPosition
+        assertTrue(selected >= 0)
+        assertTrue(activity.list().adapter.isEnabled(selected))
+        assertEquals(0, saves)
+    }
+
+    @Test
+    fun `Down then OK immediately skips the disabled Channels folder and changes Watch Next`() {
+        val activity = start().get()
+        assertTrue(activity.list().requestFocusFromTouch())
+        activity.list().setSelection(1)
+        shadowOf(Looper.getMainLooper()).idle()
+        activity.pressWithoutFrame(KeyEvent.KEYCODE_DPAD_DOWN)
+        activity.pressWithoutFrame(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        assertEquals(3, activity.list().selectedItemPosition)
+        assertEquals(ContentPreferences(watchNextEnabled = true), stored.read())
+        assertEquals(9, activity.list().count)
+        assertEquals(0, jobs.pending)
+        assertNull(shadowOf(activity).lastRequestedPermission)
+    }
+
+    @Test
+    fun `Up skips the granted access row without toggling or opening an explanation`() {
+        val activity = start().get()
+        assertTrue(activity.list().requestFocusFromTouch())
+        activity.list().setSelection(3)
+        shadowOf(Looper.getMainLooper()).idle()
+        activity.press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(1, activity.list().selectedItemPosition)
+        activity.press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(1, activity.list().selectedItemPosition)
+        assertEquals(ContentPreferences(), stored.read())
+        assertNull(ShadowDialog.getLatestDialog())
+        assertEquals(0, refreshes)
     }
 
     @Test
@@ -219,6 +525,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `Down then OK immediately changes the newly selected master, not the status row`() {
+        access = ContentAccess.PERMISSION_REQUIRED
         val activity = start().get()
         val list = activity.list()
         assertTrue(list.requestFocusFromTouch())
@@ -226,28 +533,25 @@ class ContentSourcesActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0, list.selectedItemPosition)
 
-        fun press(key: Int) {
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
-        }
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        activity.pressWithoutFrame(KeyEvent.KEYCODE_DPAD_DOWN)
+        activity.pressWithoutFrame(KeyEvent.KEYCODE_DPAD_CENTER)
 
         assertEquals(1, list.selectedItemPosition)
-        assertEquals(ContentPreferences(watchNextEnabled = true), stored.read())
+        assertEquals(ContentPreferences(channelsEnabled = true), stored.read())
         assertEquals(0, refreshes)
         assertNull(ShadowDialog.getLatestDialog())
     }
 
     @Test
     fun `all four Watch Next types can be disabled independently and survive recreation`() {
+        stored.save(ContentPreferences(watchNextEnabled = true))
         val controller = start()
         val labels = listOf("Continue watching", "Next episode", "New content", "Watchlist")
         for (label in labels) controller.get().click(label)
         assertEquals(emptySet<WatchNextType>(), stored.read().watchNextTypes)
-        assertFalse(stored.read().watchNextEnabled)
+        assertTrue(stored.read().watchNextEnabled)
         controller.recreate()
-        assertTrue(controller.get().rows().drop(3).take(4).all { it.value() == "Off" })
+        assertTrue(controller.get().rows().drop(4).take(4).all { it.value() == "Off" })
         for (label in labels) controller.get().click(label)
         assertEquals(WatchNextType.entries.toSet(), stored.read().watchNextTypes)
     }
@@ -258,6 +562,7 @@ class ContentSourcesActivityTest {
         val secondActivity = movies.copy(launchable = movies.launchable.copy(activityName = "com.example.movies.Other"), label = "Z movies")
         val own = app("luncher").copy(launchable = app("luncher").launchable.copy(packageName = RuntimeEnvironment.getApplication().packageName))
         apps.apps = listOf(app("news"), secondActivity, movies, own, app("unused"))
+        stored.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
         val activity = start().get()
         assertFalse(activity.rows().any { it.label() == "Movies" })
         activity.openSources()
@@ -271,6 +576,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `source filters are independent and master switches never reset them`() {
+        stored.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
         val activity = start().get()
         activity.openSources()
         activity.click("Movies", "Watch Next")
@@ -286,8 +592,8 @@ class ContentSourcesActivityTest {
         activity.click("Watch Next", "Show on home screen")
         activity.click("App channels", "Show on home screen")
         activity.click("App channels", "Show on home screen")
-        assertEquals(ContentPreferences(disabledWatchNextSources = setOf("com.example.movies"),
-            channelOverrides = mapOf(movieChannel to false)), stored.read())
+        assertEquals(ContentPreferences(watchNextEnabled = true, channelsEnabled = true,
+            disabledWatchNextSources = setOf("com.example.movies"), channelOverrides = mapOf(movieChannel to false)), stored.read())
         activity.openSources()
         activity.click("Movies", "Watch Next")
         activity.root()
@@ -298,6 +604,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `publisher changes reload the catalog and returning sources keep their choices`() {
+        stored.save(ContentPreferences(watchNextEnabled = true))
         val activity = start().get()
         activity.openSources()
         activity.click("Movies", "Watch Next")
@@ -328,8 +635,9 @@ class ContentSourcesActivityTest {
         contentListeners.toList().forEach { it() }
         assertEquals(reads, listOf(accessReads, settingsReads, appReads))
         controller.restart().start().resume().visible()
-        assertEquals("On", controller.get().rows()[2].value())
-        assertEquals(listOf("Watch Next apps", "Channels"), controller.get().rows().drop(7).map { it.label() })
+        assertEquals("On", controller.get().row(1).value())
+        assertEquals("Channels", controller.get().row(2).label())
+        assertEquals("Watch Next apps", controller.get().row(8).label())
         assertEquals("Unavailable", controller.get().rows().first().detail())
         assertEquals(listOf(1, 1, 1), listOf(contentListeners.size, settingsListeners.size, appListeners.size))
         assertEquals(0, refreshes)
@@ -338,10 +646,11 @@ class ContentSourcesActivityTest {
     @Test
     fun `changes from another screen update the toggles without overwriting unrelated preferences`() {
         val activity = start().get()
-        val external = ContentPreferences(channelsEnabled = true, disabledChannelSources = setOf("not.installed"), watchNextTypes = emptySet())
+        val external = ContentPreferences(watchNextEnabled = true, channelsEnabled = true,
+            disabledChannelSources = setOf("not.installed"), watchNextTypes = emptySet())
         stored.save(external)
-        assertEquals("On", activity.rows()[2].value())
-        assertTrue(activity.rows().drop(3).take(4).all { it.value() == "Off" })
+        assertEquals("On", activity.row(1).value())
+        assertTrue(activity.rows().drop(4).take(4).all { it.value() == "Off" })
         activity.openSources()
         activity.click("Movies", "Watch Next")
         assertEquals(external.copy(disabledWatchNextSources = setOf("com.example.movies")), stored.read())
@@ -349,7 +658,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `legacy app exclusions show each channel off and enabling one leaves siblings off`() {
-        stored.save(ContentPreferences(disabledChannelSources = setOf(movieChannel.packageName)))
+        stored.save(ContentPreferences(channelsEnabled = true, disabledChannelSources = setOf(movieChannel.packageName)))
         val activity = start().get()
         activity.openSources(channels = true)
         assertEquals(listOf("Off", "Off", "On"), activity.rows().map { it.value() })
@@ -361,6 +670,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `Right moves a channel with Up and Down while Left exits and order survives recreation`() {
+        stored.save(ContentPreferences(channelsEnabled = true))
         val controller = start()
         val activity = controller.get()
         activity.openSources(channels = true)
@@ -386,6 +696,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `Down then Left then OK before a frame toggles the channel just moved not its neighbor`() {
+        stored.save(ContentPreferences(channelsEnabled = true))
         val activity = start().get()
         activity.openSources(channels = true)
         assertTrue(activity.list().requestFocusFromTouch())
@@ -393,8 +704,7 @@ class ContentSourcesActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         for (key in listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_CENTER)) {
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            activity.pressWithoutFrame(key)
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(mapOf(movieChannel to false), stored.read().channelOverrides)
@@ -403,6 +713,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `only an available submenu loads in a job and stopping drops its late result`() {
+        stored.save(ContentPreferences(channelsEnabled = true))
         val controller = start()
         val activity = controller.get()
         assertEquals(0, jobs.pending)
@@ -424,6 +735,7 @@ class ContentSourcesActivityTest {
 
     @Test
     fun `a newer catalog notification supersedes an older result and absent access makes no job`() {
+        stored.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
         val activity = start().get()
         activity.click("Channels")
         jobs.runAll()
@@ -487,7 +799,9 @@ class ContentSourcesActivityTest {
         access = ContentAccess.PERMISSION_REQUIRED
         val activity = start().get()
         assertEquals("Android 8.0+ required", activity.rows().first().detail())
+        assertTrue(activity.list().adapter.isEnabled(0))
         activity.click("TV listings")
+        assertEquals(activity.getString(R.string.settings_content_unsupported), messageText())
         assertNull(shadowOf(activity).lastRequestedPermission)
         assertEquals(0, accessReads)
         assertEquals(0, refreshes)
@@ -570,6 +884,8 @@ class ContentSourcesActivityTest {
         tvContent.addListener(homeChanged)
         val activity = start().get()
         val before = stored.read()
+        assertTrue(activity.list().adapter.isEnabled(0))
+        assertEquals("Retry", activity.row(0).value())
         activity.click("TV listings")
         assertEquals(1, refreshes)
         assertTrue(messageText().contains("TV services are enabled"))

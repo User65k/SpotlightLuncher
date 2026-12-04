@@ -25,6 +25,7 @@
     <string name="settings_content_watchlist">قائمة المشاهدة</string>
     <string name="settings_content_listings">قوائم التلفزيون</string>
     <string name="settings_content_available">متاحة</string>
+    <string name="settings_content_allowed">مسموح</string>
     <string name="settings_content_permission">يلزم إذن</string>
     <string name="settings_content_denied">لم يُمنح الإذن</string>
     <string name="settings_content_unsupported">يلزم \u2066Android 8.0+\u2069</string>

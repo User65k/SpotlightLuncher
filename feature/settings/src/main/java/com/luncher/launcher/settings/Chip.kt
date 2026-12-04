@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.drawable.StateListDrawable
 import android.util.AttributeSet
 import android.widget.LinearLayout
+import com.luncher.domain.appearance.AccentColor
 import com.luncher.domain.appearance.ColorRoles
 import com.luncher.launcher.ui.Themed
 import com.luncher.launcher.ui.ThemedText
 import com.luncher.launcher.ui.roundRect
+import com.luncher.launcher.ui.stateColors
 import com.luncher.launcher.ui.withAlpha
 
 /**
@@ -19,11 +21,35 @@ internal class Chip @JvmOverloads constructor(context: Context, attrs: Attribute
 
     private var chipStyled: ColorRoles? = null
 
+    /** Access status keeps its meaning even on the inverse-colored selected row. */
+    var status: Status? = null
+        set(value) {
+            if (value == field) return
+            field = value
+            chipStyled?.let { chipStyled = null; style(it) }
+        }
+
+    enum class Status { NOT_GRANTED, ALLOWED }
+
     override fun style(roles: ColorRoles) {
         super.style(roles)
         if (roles == chipStyled) return
         chipStyled = roles
-        background = chipBackground(roles, resources.getDimension(R.dimen.settings_chip_height))
+        val radius = resources.getDimension(R.dimen.settings_chip_height)
+        when (status) {
+            Status.NOT_GRANTED -> {
+                setTextColor(roles.onErrorContainer)
+                background = roundRect(roles.errorContainer, radius)
+            }
+            Status.ALLOWED -> {
+                setTextColor(AccentColor.GREEN.tone90)
+                background = roundRect(AccentColor.GREEN.tone30, radius)
+            }
+            null -> {
+                setTextColor(stateColors(roles.onSurface, roles.inverseOnSurface, activated = roles.primary))
+                background = chipBackground(roles, radius)
+            }
+        }
     }
 }
 

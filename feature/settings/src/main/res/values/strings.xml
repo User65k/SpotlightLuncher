@@ -54,6 +54,8 @@
     <string name="settings_content_listings">TV listings</string>
     <!-- Access states below that row's title, kept short for a side sheet. -->
     <string name="settings_content_available">Available</string>
+    <!-- Green status chip after TV listings access is granted; the row no longer takes an action. -->
+    <string name="settings_content_allowed">Allowed</string>
     <!-- The device has TV listings, but reading them requires permission. -->
     <string name="settings_content_permission">Permission needed</string>
     <!-- The result of refusing, cancelling, or being unable to grant the permission. -->

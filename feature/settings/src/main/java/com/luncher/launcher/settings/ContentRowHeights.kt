@@ -30,6 +30,8 @@ internal class ContentRowHeights(probe: View, labels: List<String>, gap: Int, de
     ).map { probe.resources.getString(it) })
     private val value = height(probe, R.id.settings_content_value, listOf(
         R.string.settings_content_allow,
+        R.string.settings_content_allowed,
+        R.string.settings_content_denied,
         R.string.settings_content_retry,
         R.string.settings_appearance_on,
         R.string.settings_appearance_off,
@@ -43,7 +45,7 @@ internal class ContentRowHeights(probe: View, labels: List<String>, gap: Int, de
     // The sheet must still leave room for at least two rows' content.
     private val minimum = maxOf(
         probe.resources.getDimensionPixelSize(UiR.dimen.row_height),
-        ceil(sqrt(1.5) * (maxOf(label + detail, value) + gap + 1)).toInt() - gap,
+        ceil(sqrt(1.5) * (label + maxOf(detail, value) + gap + 1)).toInt() - gap,
     )
 
     fun apply(row: View) {

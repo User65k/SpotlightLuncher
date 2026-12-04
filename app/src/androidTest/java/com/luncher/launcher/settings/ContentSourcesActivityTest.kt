@@ -1,5 +1,6 @@
 package com.luncher.launcher.settings
 
+import android.os.Build
 import android.view.KeyEvent
 import android.view.View
 import android.widget.ListView
@@ -116,7 +117,9 @@ class ContentSourcesActivityTest {
     private fun openContent() {
         waitUntil(panelEntry(SettingsR.string.settings_content), hasFocus())
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        waitForSelected(hasDescendant(allOf(withId(SettingsR.id.settings_content_label), withText(SettingsR.string.settings_content_listings))))
+        waitForSelected(hasDescendant(allOf(withId(SettingsR.id.settings_content_label),
+            withText(if (Build.VERSION.SDK_INT >= 26) SettingsR.string.settings_content_channels
+                else SettingsR.string.settings_content_listings))))
         waitForFocus(ContentSourcesActivity::class.java)
     }
 
@@ -145,11 +148,19 @@ class ContentSourcesActivityTest {
         withId(SettingsR.id.settings_content_label),
         withText(if (channels) SettingsR.string.settings_content_channel_rows else SettingsR.string.settings_content_watch_next_sources),
     ))
-    private fun openSources(channels: Boolean = false) {
-        downTo(folder(channels))
+    private fun openSources(
+        channels: Boolean = false,
+        first: Matcher<View> = if (channels) channel("Picks", "Movies", SettingsR.string.settings_appearance_on)
+            else source("Movies", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on),
+    ) {
+        // Channels now precedes Watch Next. Returning from Watch Next apps leaves its folder
+        // selected below Channels, so reaching it must also work in the upward direction.
+        if (channels && !matchesNow(withId(SettingsR.id.settings_content_rows), selected(
+                master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_on)))) {
+            upTo(folder(channels = true))
+        } else downTo(folder(channels))
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        waitForSelected(if (channels) channel("Picks", "Movies", SettingsR.string.settings_appearance_on)
-            else source("Movies", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+        waitForSelected(first)
     }
     private fun closeSources(channels: Boolean = false) {
         pressBack()
@@ -178,6 +189,14 @@ class ContentSourcesActivityTest {
         waitForSelected(row)
     }
 
+    private fun upTo(row: Matcher<View>) {
+        repeat(3 + WatchNextType.entries.size + 4) {
+            if (matchesNow(withId(SettingsR.id.settings_content_rows), selected(row))) return
+            press(KeyEvent.KEYCODE_DPAD_UP)
+        }
+        waitForSelected(row)
+    }
+
     private fun assertStored(expected: ContentPreferences) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             assertEquals(expected, settings.read())
@@ -192,23 +211,26 @@ class ContentSourcesActivityTest {
             disabledWatchNextSources = setOf(movies),
             disabledChannelSources = setOf(news),
             watchNextTypes = setOf(WatchNextType.CONTINUE),
+            channelOverrides = mapOf(ChannelId(movies, 1) to false),
+            channelOrder = listOf(ChannelId(news, 1), ChannelId(movies, 1)),
         )
         launchThePanel(initial).use {
             openContentFromTheSettingsPanel()
             assertStored(initial)
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
+            downTo(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
             press(KeyEvent.KEYCODE_DPAD_CENTER)
             waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
             assertStored(initial.copy(watchNextEnabled = true))
 
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            press(KeyEvent.KEYCODE_DPAD_UP)
             waitForSelected(master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_off))
             press(KeyEvent.KEYCODE_DPAD_CENTER)
             waitForSelected(master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_on))
             assertStored(initial.copy(watchNextEnabled = true, channelsEnabled = true))
 
-            press(KeyEvent.KEYCODE_DPAD_UP)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(folder(channels = true))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
             press(KeyEvent.KEYCODE_DPAD_CENTER)
             waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
@@ -216,14 +238,57 @@ class ContentSourcesActivityTest {
 
             backToTheSettingsPanel()
             openContent()
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
-            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            downTo(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForSelected(folder(channels = true))
+            press(KeyEvent.KEYCODE_DPAD_UP)
             waitForSelected(master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_on))
             assertStored(initial.copy(channelsEnabled = true))
             press(KeyEvent.KEYCODE_DPAD_CENTER)
             waitForSelected(master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_off))
             assertStored(initial)
+            backToTheSettingsPanel()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    fun immediateDownAndOk_skipsDisabledChannels_andUpSkipsGrantedAccess() {
+        val initial = ContentPreferences(
+            watchNextTypes = setOf(WatchNextType.NEXT),
+            disabledWatchNextSources = setOf(movies),
+            channelOverrides = mapOf(ChannelId(movies, 1) to false),
+        )
+        launchThePanel(initial).use {
+            openContentFromTheSettingsPanel()
+            waitForSelected(master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_off))
+            onView(isRoot()).perform(pressKey(KeyEvent.KEYCODE_DPAD_DOWN), pressKey(KeyEvent.KEYCODE_DPAD_CENTER))
+            waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+            assertStored(initial.copy(watchNextEnabled = true))
+
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForSelected(master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_off))
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForSelected(master(SettingsR.string.settings_content_channels, SettingsR.string.settings_appearance_off))
+            assertStored(initial.copy(watchNextEnabled = true))
+
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
+            // Every type and the apps folder are disabled, so Down and Right cannot open them.
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            waitForSelected(master(SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+            assertStored(initial.copy(watchNextEnabled = true))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(row(withText(SettingsR.string.settings_content_continue),
+                SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForSelected(row(withText(SettingsR.string.settings_content_next),
+                SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_on))
+            assertStored(initial.copy(watchNextEnabled = true))
             backToTheSettingsPanel()
         }
     }
@@ -264,6 +329,9 @@ class ContentSourcesActivityTest {
             waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_appearance_on))
             assertStored(saved.copy(channelOverrides = mapOf(ChannelId(movies, 1) to true)))
             closeSources(channels = true)
+            openSources(first = source("Movies", SettingsR.string.settings_content_watch_next, SettingsR.string.settings_appearance_off))
+            assertStored(saved.copy(channelOverrides = mapOf(ChannelId(movies, 1) to true)))
+            closeSources()
             backToTheSettingsPanel()
         }
     }
@@ -297,9 +365,7 @@ class ContentSourcesActivityTest {
             closeSources(channels = true)
             backToTheSettingsPanel()
             openContent()
-            downTo(folder(channels = true))
-            press(KeyEvent.KEYCODE_DPAD_RIGHT)
-            waitForSelected(channel("Classics", "Movies", SettingsR.string.settings_appearance_on))
+            openSources(channels = true, first = channel("Classics", "Movies", SettingsR.string.settings_appearance_on))
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitForSelected(channel("Picks", "Movies", SettingsR.string.settings_appearance_on))
             assertStored(saved)

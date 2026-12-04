@@ -25,6 +25,7 @@
     <string name="settings_content_watchlist">Λίστα προβολής</string>
     <string name="settings_content_listings">Καταχωρίσεις TV</string>
     <string name="settings_content_available">Διαθέσιμες</string>
+    <string name="settings_content_allowed">Επιτρέπεται</string>
     <string name="settings_content_permission">Απαιτείται άδεια</string>
     <string name="settings_content_denied">Δεν δόθηκε άδεια</string>
     <string name="settings_content_unsupported">Απαιτείται Android 8.0+</string>

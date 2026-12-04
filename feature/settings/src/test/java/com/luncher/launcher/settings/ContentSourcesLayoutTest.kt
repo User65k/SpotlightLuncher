@@ -1,11 +1,14 @@
 package com.luncher.launcher.settings
 
+import android.graphics.Color
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import androidx.test.platform.app.InstrumentationRegistry
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentAccess
@@ -101,7 +104,14 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
     private fun assertRowFits(row: View) {
         val label = row.findViewById<TextView>(R.id.settings_content_label)
         assertWhole(screen, label)
-        assertWhole(screen, row.findViewById(R.id.settings_content_detail))
+        val detail = row.findViewById<TextView>(R.id.settings_content_detail)
+        val accessStatus = label.text.toString() == row.resources.getString(R.string.settings_content_listings) &&
+            access != ContentAccess.UNSUPPORTED
+        assertEquals("supporting line visibility for ${label.text} on $screen",
+            if (accessStatus) View.GONE else View.VISIBLE, detail.visibility)
+        if (detail.visibility == View.VISIBLE) assertWhole(screen, detail)
+        assertEquals("row orientation for ${label.text} on $screen",
+            if (accessStatus) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL, (row as LinearLayout).orientation)
         val names = label.parent as View
         assertTrue("labels at ${names.top}..${names.bottom} in a row ${row.height} px tall on $screen",
             names.top >= 0 && names.bottom <= row.height)
@@ -110,6 +120,14 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
             assertWhole(screen, value)
             assertTrue("value at ${value.top}..${value.bottom} in a row ${row.height} px tall on $screen",
                 value.top >= 0 && value.bottom <= row.height)
+        }
+        if (accessStatus) {
+            assertEquals("access status is visible on $screen", View.VISIBLE, value.visibility)
+            assertTrue("access status below title on $screen: title ends at ${names.bottom}, status starts at ${value.top}",
+                names.bottom <= value.top)
+            assertApart(screen, "TV listings title and status", bounds(label), bounds(value))
+            assertEquals("access title takes the row width on $screen",
+                row.width - row.paddingLeft - row.paddingRight, names.width)
         }
     }
 
@@ -174,7 +192,7 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
         }
         assertEquals("uniform row heights on $screen: $heights", 1, heights.size)
         assertTrue(list.requestFocusFromTouch())
-        for (position in listOf(7, list.count - 1)) {
+        for (position in listOf(2, 8)) {
             list.setSelection(position)
             activity.layOutSheet()
             assertFittedRows(list)
@@ -183,11 +201,46 @@ class ContentSourcesLayoutTest(private val screen: TvScreen) {
     }
 
     @Test
-    fun `publisher submenus and reorder hints leave fitted whole rows in every language`() {
+    fun `granted access stays visible above the initially selected App channels row`() {
         access = ContentAccess.AVAILABLE
+        // Leave touch mode before launch: a later focus request could hide a selection that
+        // scrolled the access row away before the list had measured its whole-row window.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val controller = start()
         val activity = controller.get()
+        activity.layOutSheet()
+        val list = activity.list()
+        assertEquals("initial selection on $screen", 1, list.selectedItemPosition)
+        assertEquals(activity.getString(R.string.settings_content_channels),
+            list.selectedView.findViewById<TextView>(R.id.settings_content_label).text.toString())
+        assertFittedRows(list)
+        val rowHeight = list.getChildAt(0).height
+        val rowsShown = (list.height - list.paddingTop - list.paddingBottom + list.dividerHeight) /
+            (rowHeight + list.dividerHeight)
+        if (rowsShown >= 3) {
+            assertEquals("TV listings remains at the top on $screen", 0, list.firstVisiblePosition)
+            val accessRow = list.getChildAt(0)
+            assertTrue("TV listings is wholly visible on $screen", accessRow.top >= list.paddingTop &&
+                accessRow.bottom <= list.height - list.paddingBottom)
+            assertEquals(activity.getString(R.string.settings_content_listings),
+                accessRow.findViewById<TextView>(R.id.settings_content_label).text.toString())
+            val chip = accessRow.findViewById<TextView>(R.id.settings_content_value)
+            assertEquals(View.VISIBLE, chip.visibility)
+            assertEquals(activity.getString(R.string.settings_content_allowed), chip.text.toString())
+            assertWhole(screen, chip)
+            assertTrue("Allowed stays green on $screen",
+                Color.green(chip.currentTextColor) > maxOf(Color.red(chip.currentTextColor), Color.blue(chip.currentTextColor)))
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `publisher submenus and reorder hints leave fitted whole rows in every language`() {
+        access = ContentAccess.AVAILABLE
         val graph = (RuntimeEnvironment.getApplication() as SettingsTestApplication).graph as TestSettingsGraph
+        graph.contentSettings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+        val controller = start()
+        val activity = controller.get()
         val list = activity.list()
         for (folder in listOf(R.string.settings_content_watch_next_sources, R.string.settings_content_channel_rows)) {
             val position = (0 until list.count).first {

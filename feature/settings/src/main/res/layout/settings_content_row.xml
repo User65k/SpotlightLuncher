@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One height for every row: two title lines and a context line. Published channel and app
-     names may end in an ellipsis. The chip shows a toggle, access action, folder or held row. -->
+<!-- One height for every row: two title lines and a context line. Access replaces that context
+     line with its status chip; other chips stay beside the text. Published channel and app names
+     may end in an ellipsis. The chip shows a toggle, access status/action, folder or held row. -->
 <com.luncher.launcher.ui.ListEntry xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
