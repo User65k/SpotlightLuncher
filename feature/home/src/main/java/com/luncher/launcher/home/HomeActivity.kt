@@ -279,6 +279,7 @@ class HomeActivity : Activity() {
 
     private fun show(appearance: Appearance) {
         tiles.tileGeometry = appearance.tileGeometry
+        content.geometry(appearance.tileGeometry)
         tiles.tileStyle = appearance.tileStyle
         topBar.appearance = appearance.topBar
         wallpaper.show(appearance.background)

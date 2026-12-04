@@ -8,6 +8,7 @@ import android.graphics.Outline
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -19,6 +20,9 @@ import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.FakeContentLauncher
 import com.luncher.domain.content.WatchNextType
 import com.luncher.launcher.testing.TV_1080P
+import com.luncher.launcher.testing.focusFrontWindow
+import com.luncher.launcher.ui.homeTileSize
+import com.luncher.domain.appearance.TileGeometry
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +37,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = TV_1080P)
@@ -156,10 +161,15 @@ class ContentCardViewTest {
             val image = card.findViewById<ImageView>(R.id.home_content_artwork)
             assertTrue("ratio=$ratio has the published shape within pixel rounding",
                 kotlin.math.abs(image.width - image.height * ratio) <= maxOf(1f, ratio))
-            assertTrue(image.height <= card.resources.getDimensionPixelSize(R.dimen.home_content_poster_max_height))
-            assertTrue(card.width <= card.resources.getDimensionPixelSize(R.dimen.home_content_card_width))
+            val size = card.context.homeTileSize(TileGeometry())
+            assertTrue(image.height <= size.height)
+            assertTrue(image.width <= size.width)
             assertEquals(ImageView.ScaleType.FIT_CENTER, image.scaleType)
         }
+        val landscape = card()
+        val size = landscape.context.homeTileSize(TileGeometry())
+        assertEquals("landscape artwork has exactly the app tile's width", size.width, landscape.artworkWidth)
+        assertEquals("landscape artwork has exactly the app tile's height", size.height, landscape.artworkHeight)
         val portrait = card(program.copy(posterAspectRatio = 2f / 3f))
         assertTrue(portrait.artworkHeight > portrait.artworkWidth)
         assertTrue(portrait.width < card().width)
@@ -185,6 +195,82 @@ class ContentCardViewTest {
         val watchNext = card()
         assertEquals(listOf(program.title, "Movies"), (0 until watchNext.childCount)
             .mapNotNull { (watchNext.getChildAt(it) as? TextView)?.text?.toString() })
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `long Watch Next and channel titles marquee only on the focused card in the focused window`() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            for (type in listOf(WatchNextType.CONTINUE, null)) {
+                val card = card(program.copy(title = "A long title that must scroll to reveal its entire name. ".repeat(4), watchNextType = type))
+                val outside = View(controller.get()).apply { isFocusableInTouchMode = true }
+                val parent = FrameLayout(controller.get()).apply {
+                    addView(card, FrameLayout.LayoutParams(card.preferredWidth, FrameLayout.LayoutParams.WRAP_CONTENT))
+                    addView(outside, FrameLayout.LayoutParams(100, 100))
+                }
+                controller.get().setContentView(parent)
+                focusFrontWindow()
+                val title = card.findViewById<TextView>(R.id.home_content_title)
+                assertTrue(outside.requestFocus())
+                assertEquals(TextUtils.TruncateAt.MARQUEE, title.ellipsize)
+                assertEquals(-1, title.marqueeRepeatLimit)
+                assertFalse(title.isSelected)
+                assertFalse(title.isFocusable)
+                assertTrue("fixture overflows the title", title.paint.measureText(title.text.toString()) > title.width)
+                assertTrue(card.requestFocus())
+                assertTrue("type=$type cardWindowFocus=${card.hasWindowFocus()}", title.isSelected)
+                assertEquals(card, parent.findFocus())
+                val before = Bitmap.createBitmap(title.width, title.height, Bitmap.Config.ARGB_8888)
+                val after = Bitmap.createBitmap(title.width, title.height, Bitmap.Config.ARGB_8888)
+                try {
+                    ShadowChoreographer.setPaused(true)
+                    ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+                    title.draw(Canvas(before))
+                    // Paused frames advance once per look, rather than skipping ahead while idle.
+                    repeat(180) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+                    title.draw(Canvas(after))
+                    assertFalse("focused title actually moves", before.sameAs(after))
+                } finally {
+                    ShadowChoreographer.setPaused(false)
+                    before.recycle()
+                    after.recycle()
+                }
+                card.onWindowFocusChanged(false)
+                assertFalse("a menu over the card pauses the title", title.isSelected)
+                card.onWindowFocusChanged(true)
+                assertTrue(title.isSelected)
+                assertTrue(outside.requestFocus())
+                assertFalse(title.isSelected)
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `marquee clips the title's dark outline along with its text`() {
+        val card = card(program.copy(title = "A long outlined title that needs to scroll. ".repeat(4)))
+        val title = card.findViewById<TextView>(R.id.home_content_title)
+        val image = Bitmap.createBitmap(title.width + 200, title.height, Bitmap.Config.ARGB_8888)
+        try {
+            title.draw(Canvas(image))
+            var darkPixels = 0
+            var lightPixels = 0
+            for (y in 0 until image.height) for (x in 0 until image.width) {
+                val pixel = image.getPixel(x, y)
+                if (x >= title.width) assertEquals("no stationary outline beyond the title at $x,$y", 0, pixel)
+                else if (Color.alpha(pixel) > 128) {
+                    if (Color.red(pixel) < 64) darkPixels++
+                    if (Color.red(pixel) > 192) lightPixels++
+                }
+            }
+            assertTrue("title keeps its dark outline", darkPixels > 0)
+            assertTrue("title keeps its light fill", lightPixels > 0)
+        } finally {
+            image.recycle()
+        }
     }
 
     @Test

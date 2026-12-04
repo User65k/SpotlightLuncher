@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.LinearLayout
+import com.luncher.domain.appearance.TileGeometry
 import com.luncher.domain.apps.ArrangedApps
 import com.luncher.domain.apps.HomeApp
 import com.luncher.domain.apps.ownBanner
@@ -43,6 +44,7 @@ internal class HomeContent(
     private var renderedSources = emptyMap<String, HomeApp>()
     private var views = emptyList<ContentRowView>()
     private var accent = 0
+    private var geometry = TileGeometry()
 
     /** Source images are shared by package and card dimensions, and only while on screen. */
     private class Placeholder(val app: HomeApp, val width: Int, val height: Int, val image: Bitmap) {
@@ -98,6 +100,12 @@ internal class HomeContent(
         sources = next
         excluded = hidden
         if (started) render()
+    }
+
+    fun geometry(value: TileGeometry) {
+        if (geometry == value) return
+        geometry = value
+        for (row in views) row.tileGeometry = value
     }
 
     fun accent(color: Int) {
@@ -174,6 +182,7 @@ internal class HomeContent(
                     else -> null
                 }
             }.also { view ->
+                view.tileGeometry = geometry
                 for (card in view.cards) {
                     card.accent(accent)
                     card.setOnLongClickListener { openMenu(card.program); true }

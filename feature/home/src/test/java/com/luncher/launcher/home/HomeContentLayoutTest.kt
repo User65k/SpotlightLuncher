@@ -10,6 +10,7 @@ import android.widget.TextView
 import com.luncher.domain.appearance.Appearance
 import com.luncher.domain.appearance.FakeAppearanceSettings
 import com.luncher.domain.appearance.VerticalAlignment
+import com.luncher.domain.layout.TileLayouts
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentAccess
@@ -134,6 +135,32 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
     }
 
     @Test
+    fun `content artwork follows changes to the app grid's tile size and spacing`() {
+        settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        val grid = activity.findViewById<AppTilesView>(R.id.home_apps)
+        for ((width, gap) in listOf(154 to 24, 120 to 20, 180 to 32)) {
+            appearance.write(Appearance(topLeftTiles.copy(tileWidthDp = width, gapDp = gap)))
+            activity.settle()
+            val tile = grid.getChildAt(0)
+            val expectedGap = TileLayouts(grid.tileGeometry, activity.resources.displayMetrics.density).gap
+            for (row in activity.rows()) {
+                for (card in row.cards) {
+                    assertTrue(card.artworkWidth <= tile.width)
+                    assertTrue(card.artworkHeight <= tile.height)
+                    if (card.program.posterAspectRatio == 16f / 9f) {
+                        assertEquals(tile.width, card.artworkWidth)
+                        assertEquals(tile.height, card.artworkHeight)
+                    }
+                }
+                for ((left, right) in row.cards.zipWithNext()) {
+                    assertEquals(expectedGap, right.left + right.paddingLeft - (left.right - left.paddingRight))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `horizontal and vertical scrolling show the whole focused zoom inside overscan with a fixed top bar`() {
         settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
         val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
@@ -159,7 +186,9 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
                 val image = card.findViewById<ImageView>(R.id.home_content_artwork)
                 assertTrue("published artwork proportions survive pixel rounding",
                     kotlin.math.abs(image.width - image.height * card.program.posterAspectRatio!!) <= 2f)
-                assertTrue(image.height <= activity.resources.getDimensionPixelSize(R.dimen.home_content_poster_max_height))
+                val tile = activity.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0)
+                assertTrue(image.height <= tile.height)
+                assertTrue(image.width <= tile.width)
                 val title = card.findViewById<TextView>(R.id.home_content_title)
                 assertTrue("one ellipsized line, not clipped vertically", title.layout.height <= title.height - title.totalPaddingTop - title.totalPaddingBottom)
                 description?.let {

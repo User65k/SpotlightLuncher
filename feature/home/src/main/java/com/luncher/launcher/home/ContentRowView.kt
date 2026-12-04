@@ -22,12 +22,17 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
+import com.luncher.domain.appearance.TileGeometry
+import com.luncher.domain.layout.TileLayouts
+import com.luncher.domain.layout.TileSize
 import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentRow
 import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.LatestRequest
 import com.luncher.launcher.ui.OkHold
 import com.luncher.launcher.ui.color
+import com.luncher.launcher.ui.homeTileSize
+import kotlin.math.roundToInt
 import com.luncher.launcher.ui.R as UiR
 
 /** A published-content carousel, never an app arrangement. Its arrows cannot wrap at the sides. */
@@ -41,6 +46,9 @@ internal class ContentRowView(
     adjacent: (Int, Int) -> View?,
 ) : LinearLayout(context) {
     private val strip = ContentStrip(context, adjacent)
+    var tileGeometry: TileGeometry
+        get() = strip.geometry
+        set(value) { strip.geometry = value }
     private val description = if (row.id != "watch_next" && row.programs.any { !it.description.isNullOrBlank() }) {
         contentText(context, "", 14f).apply {
             id = R.id.home_content_item_description
@@ -101,7 +109,16 @@ internal class ContentRowView(
 
 @SuppressLint("ViewConstructor") // Created only by ContentRowView.
 private class ContentStrip(context: Context, private val adjacent: (Int, Int) -> View?) : ViewGroup(context) {
-    private val gap = resources.getDimensionPixelSize(R.dimen.home_content_gap)
+    var geometry = TileGeometry()
+        set(value) {
+            if (field == value) return
+            field = value
+            layouts = TileLayouts(value, resources.displayMetrics.density)
+            requestLayout()
+        }
+    private var layouts = TileLayouts(geometry, resources.displayMetrics.density)
+    private val frame = resources.getDimensionPixelSize(R.dimen.home_content_frame)
+    private var gap = 0
     private var end = 0
     private var cardHeight = 0
 
@@ -117,10 +134,14 @@ private class ContentStrip(context: Context, private val adjacent: (Int, Int) ->
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val available = (width - paddingLeft - paddingRight).coerceAtLeast(1)
+        val tileSize = layouts.tileSize(available)
+        // Frames sit outside the posters: only the image-to-image gap should match the grid.
+        gap = layouts.gap - 2 * frame
         cardHeight = 0
         for (i in 0 until childCount) {
             val card = getChildAt(i) as ContentCardView
-            card.measure(MeasureSpec.makeMeasureSpec(card.preferredWidth.coerceAtMost(available), MeasureSpec.EXACTLY),
+            card.tileSize = tileSize
+            card.measure(MeasureSpec.makeMeasureSpec(card.preferredWidth.coerceAtMost(available + 2 * frame), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             cardHeight = maxOf(cardHeight, card.measuredHeight)
         }
@@ -128,7 +149,7 @@ private class ContentStrip(context: Context, private val adjacent: (Int, Int) ->
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        var left = paddingLeft
+        var left = paddingLeft - frame
         for (i in 0 until childCount) {
             val card = getChildAt(i)
             // Titles share a baseline even when a row mixes landscape and portrait posters.
@@ -136,7 +157,7 @@ private class ContentStrip(context: Context, private val adjacent: (Int, Int) ->
             card.layout(left, top, left + card.measuredWidth, top + card.measuredHeight)
             left += card.measuredWidth + gap
         }
-        end = (left - gap + paddingRight - width).coerceAtLeast(0)
+        end = (left - gap + paddingRight - frame - width).coerceAtLeast(0)
         scrollTo(scrollX.coerceIn(0, end), 0)
         focusedChild?.let(::showCard)
     }
@@ -159,8 +180,8 @@ private class ContentStrip(context: Context, private val adjacent: (Int, Int) ->
 
     private fun showCard(card: View) {
         val target = when {
-            card.left - paddingLeft < scrollX -> card.left - paddingLeft
-            card.right + paddingRight > scrollX + width -> card.right + paddingRight - width
+            card.left + frame - paddingLeft < scrollX -> card.left + frame - paddingLeft
+            card.right - frame + paddingRight > scrollX + width -> card.right - frame + paddingRight - width
             else -> scrollX
         }
         scrollTo(target.coerceIn(0, end), 0)
@@ -183,10 +204,16 @@ internal class ContentCardView(
     private val image = ImageView(context)
     private val poster = FrameLayout(context)
     private val posterRatio = program.posterAspectRatio?.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
-    private val maxPosterHeight = resources.getDimensionPixelSize(R.dimen.home_content_poster_max_height)
+    var tileSize: TileSize = context.homeTileSize(TileGeometry())
     private val frame = resources.getDimensionPixelSize(R.dimen.home_content_frame)
-    val preferredWidth = (maxPosterHeight * posterRatio).toInt().coerceIn(1,
-        (resources.getDimensionPixelSize(R.dimen.home_content_card_width) - 2 * frame).coerceAtLeast(1)) + 2 * frame
+    val preferredWidth: Int get() = (if (posterRatio >= 16f / 9f) tileSize.width
+        else (tileSize.height * posterRatio).roundToInt()).coerceIn(1, tileSize.width.coerceAtLeast(1)) + 2 * frame
+    private val title = contentText(context, program.title, 16f).apply {
+        id = R.id.home_content_title
+        ellipsize = TextUtils.TruncateAt.MARQUEE
+        marqueeRepeatLimit = -1
+        isFocusable = false
+    }
     val focusedDescription: String? = if (channel) program.description?.takeIf { it.isNotBlank() } else null
     private val label = context.getString(R.string.home_content_description, program.title, source)
     private val focusedLabel = focusedDescription?.let { "$label. $it" } ?: label
@@ -245,8 +272,7 @@ internal class ContentCardView(
                 resources.getDimensionPixelSize(R.dimen.home_content_progress_height), Gravity.BOTTOM))
         }
         addView(poster, LayoutParams(LayoutParams.MATCH_PARENT, 1))
-        addView(contentText(context, program.title, 16f).apply { id = R.id.home_content_title },
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         if (!channel) {
             addView(contentText(context, source, 12f), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
@@ -280,6 +306,7 @@ internal class ContentCardView(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) okHold.cancel()
+        title.isSelected = gainFocus && hasWindowFocus()
         contentDescription = if (gainFocus) focusedLabel else label
         // An ancestor switching to a sibling clears this card's focus without clearChildFocus
         // reaching its row. Follow the actual focus change, with the row's callback made once.
@@ -289,9 +316,11 @@ internal class ContentCardView(
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (!hasWindowFocus) okHold.cancel()
+        title.isSelected = hasWindowFocus && isFocused
     }
 
     override fun onDetachedFromWindow() {
+        title.isSelected = false
         okHold.cancel()
         super.onDetachedFromWindow()
     }
@@ -299,7 +328,7 @@ internal class ContentCardView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // Fit each supplied shape inside a bounded box rather than making a portrait row tall.
         val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(1)
-        poster.layoutParams.height = (width / posterRatio).toInt().coerceIn(1, maxPosterHeight)
+        poster.layoutParams.height = (width / posterRatio).toInt().coerceIn(1, tileSize.height.coerceAtLeast(1))
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 

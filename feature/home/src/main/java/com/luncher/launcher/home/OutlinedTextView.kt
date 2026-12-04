@@ -2,6 +2,9 @@ package com.luncher.launcher.home
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.Gravity
 import android.widget.TextView
@@ -17,6 +20,7 @@ import com.luncher.launcher.ui.WallpaperOutline
 internal class OutlinedTextView(context: Context, attrs: AttributeSet?) : TextView(context, attrs) {
 
     private val outline = WallpaperOutline(context)
+    private val outlineTint = PorterDuffColorFilter(outline.color, PorterDuff.Mode.SRC_IN)
 
     init {
         val room = outline.room
@@ -25,7 +29,15 @@ internal class OutlinedTextView(context: Context, attrs: AttributeSet?) : TextVi
 
     override fun onDraw(canvas: Canvas) {
         val layout = layout
-        if (layout != null) {
+        if (ellipsize == TextUtils.TruncateAt.MARQUEE) {
+            // TextView owns the marquee's offset, clipping and repeated copy. Draw its outline
+            // through the same path; a direct layout.draw would leave a stationary outline.
+            // TextView resets the paint's color, so tint the stroke instead, without a new layer.
+            val tint = paint.colorFilter
+            paint.colorFilter = outlineTint
+            outline.under(paint) { super.onDraw(canvas) }
+            paint.colorFilter = tint
+        } else if (layout != null) {
             canvas.save()
             canvas.translate(compoundPaddingLeft.toFloat(), extendedPaddingTop.toFloat() + verticalOffset())
             outline.under(paint) { layout.draw(canvas) }

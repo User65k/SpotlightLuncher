@@ -6,6 +6,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.luncher.domain.appearance.TileGeometry
+import com.luncher.domain.layout.TileLayouts
 import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentRow
 import com.luncher.domain.content.WatchNextType
@@ -202,6 +204,40 @@ class ContentRowViewTest {
             assertEquals("keep the bottom focus and overscan clearance", row.resources.getDimensionPixelSize(R.dimen.home_content_zoom_room),
                 strip.paddingBottom)
         }
+    }
+
+    @Test
+    fun `Watch Next and channel artwork sizes and image gaps match the app grid`() {
+        val side = context.resources.getDimensionPixelSize(com.luncher.launcher.ui.R.dimen.screen_padding_horizontal)
+        val layouts = TileLayouts(TileGeometry(), context.resources.displayMetrics.density)
+        val size = layouts.tileSize(1920 - 2 * side)
+        for (id in listOf("watch_next", "channel:tv.movies:1")) {
+            val row = ContentRowView(context,
+                ContentRow(id, "Films", listOf(first, second, first.copy(id = 3, posterAspectRatio = 2f / 3f))),
+                mapOf("tv.movies" to "Movies"), TestHomeGraph(context), Handler(Looper.getMainLooper())) { _, _ -> null }
+            measure(row)
+            for (card in row.cards.take(2)) {
+                assertEquals(id, size.width, card.artworkWidth)
+                assertEquals(id, size.height, card.artworkHeight)
+            }
+            for ((left, right) in row.cards.zipWithNext()) {
+                val imageGap = right.left + right.paddingLeft - (left.right - left.paddingRight)
+                assertEquals("$id image gap, including mixed shapes", layouts.gap, imageGap)
+            }
+        }
+    }
+
+    @Test
+    fun `horizontal scrolling keeps the artwork at the same side margins as the app grid`() {
+        val row = row(*(1L..20L).map { first.copy(id = it) }.toTypedArray())
+        column(row)
+        val strip = row.cards.first().parent as ViewGroup
+        assertTrue(row.cards.last().requestFocus())
+        val last = row.cards.last()
+        assertEquals(strip.width - strip.paddingRight, last.right - last.paddingRight - strip.scrollX)
+        assertTrue(row.cards.first().requestFocus())
+        val first = row.cards.first()
+        assertEquals(strip.paddingLeft, first.left + first.paddingLeft - strip.scrollX)
     }
 
     @Test

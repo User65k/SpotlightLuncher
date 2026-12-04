@@ -440,6 +440,8 @@ from reaching its views.
 controls, individual channel choices and ordering, and Watch Next types. The screen passes source names and excludes Luncher and packages
 whose launchable activities are all hidden. It renders only the domain's bounded rows and cards.
 A card's title and the Watch Next source label use the same outlined text as the top bar.
+Long titles use Android's repeating marquee only while the card and its window have focus;
+opening a menu or leaving the card stops it without changing the row's geometry.
 Channel cards omit the visible source label because their heading already identifies the app;
 the source stays in each card's accessibility label. A channel row with any descriptions reserves
 one full-width, fixed two-line description area below its cards. Only the focused card supplies
@@ -448,8 +450,11 @@ the slot and row geometry. Rows with no descriptions and Watch Next reserve no s
 focused card also exposes its own description to accessibility, never a neighboring card's.
 
 Cards use the published `posterAspectRatio`, defaulting to 16:9 when absent or invalid, with
-`FIT_CENTER` artwork rather than a landscape crop. Cards are at most 160 dp wide including their
-frame, and posters at most 112 dp tall; portrait cards become narrower rather than taller. Mixed
+`FIT_CENTER` artwork rather than a landscape crop. The poster's bounding box and the image-to-image
+gap come from the app grid's `TileLayouts`, using the same viewport width and `TileGeometry`.
+Landscape artwork matches an app tile to the pixel; portrait cards become narrower rather than
+taller. The card's focus frame lies outside that box and does not add to the image gap. Appearance
+changes resize existing rows, and artwork loads follow the newly displayed dimensions. Mixed
 shapes align their captions at the bottom of the strip. Watch Next and app channels share an
 8 dp gap between the heading and the card strip. Each row has 16 dp of bottom gap in addition
 to the strip's bottom focus-zoom clearance.
@@ -494,7 +499,8 @@ cards cancel their requests and release their bitmaps; home stopping does that f
 and clears the shared placeholders. Only metadata and focus survive a return.
 
 `ContentCardViewTest` checks playback fractions, invalid times, unknown duration, flush clipped
-progress, bounded poster proportions, accessible source labels and short/held OK behavior.
+progress, grid-sized poster proportions, focused-only title marquees, accessible source labels
+and short/held OK behavior.
 `ContentRowViewTest` checks mixed-shape alignment and focus targets, the fixed description slot,
 clearing it on focus loss or row replacement, and focused-only accessible descriptions.
 `HomeContentTest` checks synchronous and posted initial refresh notifications, cache-port
@@ -513,7 +519,10 @@ so scope a card matcher to its row. Exercise Down through the full grid, Down in
 horizontal edges, Up back to the same grid tile, OK, settings toggles while home is started, and
 Home/return during a queued or running artwork load. The content menu's real-key checks cover
 held OK without launching, cancelling the menu, and removals surviving provider refreshes and
-leaving and returning to home.
+leaving and returning to home. `HomeContentTest` also compares both rows' poster sizes and image
+gaps with the app grid after appearance changes, and checks that long titles really move, follow
+focus and stop under a card's menu. It saves focused Watch Next and channel screenshots in the
+usual additional test output for inspection.
 
 ### Featured new releases
 
@@ -522,6 +531,8 @@ entries from each enabled app channel. Each source follows its own opt-ins; chan
 not require Watch Next or its NEW type. Watched content and other episodes of watched shows are
 excluded from channel candidates, as described in [`:domain`](../../domain/README.md#published-tv-content).
 Local removals are filtered before either source's limits, so they do not consume slide slots.
+Final candidates alternate between publishing apps, one item per app each round, keeping the
+first-seen app order and each app's candidate order; multiple channels of an app share that turn.
 Dismissed but otherwise enabled, usable Watch Next entries still block channel copies and other
 episodes of their show: removing Continue must not bring the show back through Featured.
 `HomeContent` passes candidates to `HomeFeatured` before its unchanged-row fast path, so a
@@ -571,7 +582,8 @@ on return before loading can resume. Failed images are tried only once per input
 `HomeFeaturedTest` covers background jobs, fallbacks, bounded retries, rotation and cancellation,
 including separate Watch Next and preview row-ID namespaces; `HomeFeaturedIntegrationTest` checks
 actual activity startup, channel-only slides, watched-show updates and filter changes even with
-unchanged rows, lifecycle and grid/content focus. `HomeFeaturedLayoutTest` checks the shared viewport and
+unchanged rows, lifecycle and grid/content focus. The instrumented `HomeContentTest` checks
+Left/Right handoffs and the appwise round-robin order with three synthetic publishers. `HomeFeaturedLayoutTest` checks the shared viewport and
 caption bounds on every supported TV and language at API 33 and 36. `FeaturedContentViewTest`
 checks root-layer feathers, caption-only focus bounds, crossfade timing and optional metadata;
 its screenshots use synthetic media and a colored wallpaper to expose an opaque fade.

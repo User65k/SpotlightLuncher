@@ -1,8 +1,11 @@
 package com.luncher.launcher.home
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +29,8 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withTagValue
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.platform.io.PlatformTestStorageRegistry
 import com.luncher.domain.appearance.Appearance
 import com.luncher.domain.appearance.FakeAppearanceSettings
 import com.luncher.domain.appearance.HorizontalAlignment
@@ -49,6 +54,7 @@ import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.content.MAX_PROGRAMS_PER_ROW
 import com.luncher.domain.content.WatchNextType
 import com.luncher.domain.content.dismissal
+import com.luncher.domain.layout.TileLayouts
 import com.luncher.domain.pictures.FakePictureImages
 import com.luncher.domain.wallpaper.FakeStoredWallpaper
 import com.luncher.domain.wallpaper.Wallpaper
@@ -63,7 +69,9 @@ import com.luncher.launcher.testing.waitForHomeScreen
 import com.luncher.launcher.testing.waitUntilMatches
 import com.luncher.launcher.wallpaper.BlurredWallpaperFrost
 import com.luncher.launcher.home.R as HomeR
+import org.hamcrest.Description
 import org.hamcrest.Matcher
+import org.hamcrest.TypeSafeMatcher
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.equalTo
 import org.hamcrest.Matchers.not
@@ -363,6 +371,134 @@ class HomeContentTest {
     }
 
     @Test
+    fun contentPosters_matchTheAppGridsImageSizeAndSpacing_evenAfterAnAppearanceChange() {
+        launchWithContent(catalog = cardDetailsCatalog()).use { scenario ->
+            downIntoContent(scenario)
+            for ((width, gap) in listOf(154 to 24, 120 to 20)) {
+                scenario.onActivity {
+                    val appearance = application.graph.appearanceSettings as FakeAppearanceSettings
+                    val current = appearance.read()
+                    appearance.write(current.copy(tileGeometry = current.tileGeometry.copy(tileWidthDp = width, gapDp = gap)))
+                }
+                waitForCard("watch_next", 1)
+                waitUntil(card("watch_next", 1), object : TypeSafeMatcher<View>() {
+                    override fun describeTo(description: Description) { description.appendText("card spacing reflects the new appearance") }
+                    override fun matchesSafely(view: View): Boolean {
+                        val strip = view.parent as ViewGroup
+                        val next = strip.getChildAt(1)
+                        val geometry = application.graph.appearanceSettings.read().tileGeometry
+                        val expectedGap = TileLayouts(geometry, view.resources.displayMetrics.density).gap
+                        return !strip.isLayoutRequested && next.left + next.paddingLeft - (view.right - view.paddingRight) == expectedGap
+                    }
+                })
+                scenario.onActivity { activity ->
+                    val grid = activity.findViewById<ViewGroup>(HomeR.id.home_apps)
+                    val tile = grid.getChildAt(0)
+                    val geometry = application.graph.appearanceSettings.read().tileGeometry
+                    val expectedGap = TileLayouts(geometry, activity.resources.displayMetrics.density).gap
+                    val rows = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows)
+                    for (rowIndex in 0 until rows.childCount) {
+                        val row = rows.getChildAt(rowIndex) as ViewGroup
+                        val strip = row.findViewById<View>(HomeR.id.home_content_card).parent as ViewGroup
+                        for (index in 0 until strip.childCount) {
+                            val card = strip.getChildAt(index)
+                            val image = card.findViewById<View>(HomeR.id.home_content_artwork)
+                            if (card.tag == "$source:101") {
+                                assertTrue("Portrait height matches the grid within pixel rounding", image.height in (tile.height - 1)..tile.height)
+                                assertTrue(image.width < image.height)
+                            } else {
+                                assertEquals(tile.width, image.width)
+                                assertEquals(tile.height, image.height)
+                            }
+                            if (index > 0) {
+                                val previous = strip.getChildAt(index - 1)
+                                assertEquals(expectedGap, card.left + card.paddingLeft - (previous.right - previous.paddingRight))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun assertTitleScrolls(scenario: ActivityScenario<HomeActivity>, rowId: String, id: Long, imageName: String) {
+        var first: Bitmap? = null
+        scenario.onActivity { activity ->
+            val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(rowId)
+            val card = row.findViewWithTag<View>("$source:$id")
+            val title = card.findViewById<TextView>(HomeR.id.home_content_title)
+            assertTrue(card.hasFocus() && card.hasWindowFocus())
+            assertTrue(title.isSelected)
+            assertFalse(title.isFocusable)
+            assertEquals(TextUtils.TruncateAt.MARQUEE, title.ellipsize)
+            assertEquals(-1, title.marqueeRepeatLimit)
+            assertTrue("The fixture must overflow its title", title.paint.measureText(title.text.toString()) > title.width)
+            first = Bitmap.createBitmap(title.width, title.height, Bitmap.Config.ARGB_8888).also { title.draw(Canvas(it)) }
+        }
+        val before = checkNotNull(first)
+        val after = Bitmap.createBitmap(before.width, before.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(after)
+        try {
+            val title = allOf(withId(HomeR.id.home_content_title), isDescendantOfA(card(rowId, id)))
+            waitUntil(title, object : TypeSafeMatcher<View>() {
+                override fun describeTo(description: Description) { description.appendText("title has scrolled") }
+                override fun matchesSafely(view: View): Boolean {
+                    after.eraseColor(Color.TRANSPARENT)
+                    view.draw(canvas)
+                    return !before.sameAs(after)
+                }
+            })
+            // Keep a real rendered frame for visual inspection, in the usual test-output folder.
+            val screen = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            try {
+                PlatformTestStorageRegistry.getInstance().openOutputFile("$imageName.png").use {
+                    assertTrue(screen.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { screen.recycle() }
+        } finally {
+            before.recycle()
+            after.recycle()
+        }
+    }
+
+    @Test
+    fun longContentTitles_scrollWithFocus_andStopUnderTheCardsMenu() {
+        val original = cardDetailsCatalog()
+        val catalog = original.copy(
+            watchNext = original.watchNext.map { it.copy(title = "A long Watch Next title whose final words must remain readable. ".repeat(3)) },
+            channels = original.channels.map { channel -> channel.copy(programs = channel.programs.map {
+                it.copy(title = "A long channel title whose final words must remain readable. ".repeat(3))
+            }) },
+        )
+        launchWithContent(catalog = catalog).use { scenario ->
+            downIntoContent(scenario)
+            assertTitleScrolls(scenario, "watch_next", 1, "watch-next-title-focused")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard("watch_next", 2)
+            scenario.onActivity { activity ->
+                val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>("watch_next")
+                assertFalse(row.findViewWithTag<View>("$source:1").findViewById<TextView>(HomeR.id.home_content_title).isSelected)
+            }
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow, 102)
+            assertTitleScrolls(scenario, channelRow, 102, "channel-title-focused")
+            longPressOk()
+            waitForRemoveInMenu()
+            scenario.onActivity { activity ->
+                val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
+                assertFalse(row.findViewWithTag<View>("$source:102").findViewById<TextView>(HomeR.id.home_content_title).isSelected)
+                assertTrue(launcher.opened.isEmpty())
+            }
+            pressInMenu(KeyEvent.KEYCODE_BACK)
+            waitForCard(channelRow, 102)
+            scenario.onActivity { activity ->
+                val row = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
+                assertTrue(row.findViewWithTag<View>("$source:102").findViewById<TextView>(HomeR.id.home_content_title).isSelected)
+            }
+        }
+    }
+
+    @Test
     fun channelDescription_followsRight_clearsForAnUndescribedCardAndOnUp_withoutMovingTheRow() {
         val catalog = cardDetailsCatalog()
         val programs = catalog.channels.single().programs
@@ -494,6 +630,38 @@ class HomeContentTest {
             waitUntil(withId(HomeR.id.home_settings), hasFocus())
             scenario.onActivity { assertEquals(listOf(first, next), launcher.opened) }
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
+        }
+    }
+
+    @Test
+    fun featuredKeys_visitEachAppsFirstItem_beforeTheirSecondItems() {
+        val programsByApp = (1..3).map { appIndex ->
+            featuredPrograms().mapIndexed { itemIndex, entry ->
+                entry.copy(
+                    id = appIndex * 1_000L + itemIndex + 1,
+                    packageName = app("app%02d".format(appIndex)).launchable.packageName,
+                    title = "Item ${itemIndex + 1} from app $appIndex",
+                    intentUri = "intent://app$appIndex/item${itemIndex + 1}",
+                )
+            }
+        }
+        val order = (0..1).flatMap { itemIndex -> (0..2).map { appIndex ->
+            "App%02d, %s".format(appIndex + 1, programsByApp[appIndex][itemIndex].title)
+        } }
+        launchWithContent(featured = true, catalog = ContentCatalog(watchNext = programsByApp.flatten())).use { scenario ->
+            upIntoFeatured()
+            var shown = -1
+            scenario.onActivity { activity ->
+                shown = order.indexOf(activity.findViewById<View>(HomeR.id.home_featured).contentDescription.toString())
+                assertTrue("The focused slide must be one of the six fixtures", shown >= 0)
+            }
+            repeat(order.size) {
+                shown = (shown + 1) % order.size
+                press(KeyEvent.KEYCODE_DPAD_RIGHT)
+                waitUntil(withId(HomeR.id.home_featured),
+                    allOf(hasFocus(), isCompletelyDisplayed(), withContentDescription(order[shown])))
+            }
+            scenario.onActivity { assertTrue(launcher.opened.isEmpty()) }
         }
     }
 

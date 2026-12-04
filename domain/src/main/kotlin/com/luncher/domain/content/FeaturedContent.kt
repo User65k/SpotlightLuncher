@@ -1,6 +1,9 @@
 package com.luncher.domain.content
 
-/** New releases and unwatched channel content with artwork; the screen supplies hidden/own packages. */
+/**
+ * New releases and unwatched channel content with artwork, interleaved by app.
+ * The screen supplies hidden/own packages.
+ */
 fun featuredPrograms(
     catalog: ContentCatalog,
     preferences: ContentPreferences,
@@ -39,7 +42,17 @@ fun featuredPrograms(
             }
         }
     }
-    return featured
+    val byApp = featured.groupBy { it.packageName }.values.map { it.iterator() }.toMutableList()
+    return buildList(featured.size) {
+        while (byApp.isNotEmpty()) {
+            val remaining = byApp.iterator()
+            while (remaining.hasNext()) {
+                val programs = remaining.next()
+                add(programs.next())
+                if (!programs.hasNext()) remaining.remove()
+            }
+        }
+    }
 }
 
 private fun ContentProgram.sameContent(other: ContentProgram): Boolean {

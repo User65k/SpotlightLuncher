@@ -166,13 +166,18 @@ removes duplicates and omits empty rows. Watch Next comes first, most recently e
 order, then source name and id for new channels, their cards by descending published weight. At most 12 rows and 20 cards per row
 bound the rendered catalog. Models may hold more: the adapter also bounds what it reads.
 
-`featuredPrograms` starts with up to ten NEW Watch Next entries while Watch Next and its NEW
+`featuredPrograms` selects up to ten NEW Watch Next entries while Watch Next and its NEW
 type are enabled, in descending engagement time then id. Independently, enabled app channels
 append at most four eligible entries each, in saved channel order (package and id for new
 channels), with cards by descending published weight then id. Both sources require a title,
 action, publisher and poster or thumbnail, and apply their own source/channel controls and the
 screen's hidden/own package exclusions. Both sources filter local dismissals before their limits.
 Channel entries do not consume the ten-release limit.
+
+After selection, the final candidates are grouped by publishing package and interleaved round-robin:
+first one entry from each app, then each app's second entry, skipping exhausted apps. App order
+follows the first occurrence in the selected list; each app keeps its order across Watch Next and
+all its channels. This changes only presentation order, not eligibility, deduplication or limits.
 
 Channel candidates exclude copies already in enabled, usable Watch Next content, before its row
 cap and without requiring its artwork. Dismissed Watch Next entries remain in this blocker set:

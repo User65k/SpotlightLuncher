@@ -82,8 +82,9 @@ Next episode, New, and Watchlist filters, and shows playback progress when the a
 duration. Both features are off by default, and require Android 8.0 or newer with a compatible
 TV listings provider.
 
-Content cards keep the publisher's poster proportions, including narrow portrait posters, without
-cropping them to landscape. Channel headings identify the source app instead of repeating it under
+Content cards use the app grid's image size and spacing, keeping the publisher's poster proportions,
+including narrow portrait posters, without cropping them to landscape. Long titles scroll while
+their card is focused. Channel headings identify the source app instead of repeating it under
 every card. A two-line area below the channel row shows only the focused card's description and
 clears when focus leaves, without moving the row.
 
@@ -97,7 +98,8 @@ enabled Watch Next content.
 The Featured slideshow above the app grid shows Watch Next new releases while its **New**
 filter is enabled, plus up to four picks from each enabled app channel. Channel picks exclude
 content already in Watch Next; for a show, no other episode is featured while one is in Watch
-Next. Channel picks also work with Watch Next off. Each slide shows the publishing app's logo
+Next. Channel picks also work with Watch Next off. Picks alternate between publishing apps:
+the first item from each app, then the second, and so on. Each slide shows the publishing app's logo
 and available details. Press **Up** from the first app row
 to focus it, **Left/Right** to browse, and **OK** to open the shown content. **Down** returns to
 the app you left; **Up** reaches settings. It advances every 10 seconds when not focused, without

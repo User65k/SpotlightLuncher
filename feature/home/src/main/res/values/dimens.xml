@@ -30,13 +30,8 @@
     <dimen name="home_menu_entry_padding">16dp</dimen>
     <dimen name="home_menu_icon_gap">16dp</dimen>
     <dimen name="home_menu_gap">12dp</dimen>
-    <!-- Content artwork fits its published proportions inside this box, plus the card's frame.
-         Portrait posters stay bounded; neighboring cards align their captions at the bottom. -->
-    <dimen name="home_content_card_width">160dp</dimen>
-    <dimen name="home_content_poster_max_height">112dp</dimen>
-    <!-- Space between cards, their frame, focus-zoom clearance and the smaller inter-row gap.
-         Zoom room plus the row gap also keeps the last focused card inside vertical overscan. -->
-    <dimen name="home_content_gap">32dp</dimen>
+    <!-- Content images and their gap use the app grid's TileLayouts. Their frame lies outside
+         the images; zoom room plus the row gap keeps focused cards inside vertical overscan. -->
     <dimen name="home_content_frame">2dp</dimen>
     <dimen name="home_content_zoom_room">24dp</dimen>
     <!-- Shared heading-to-cards gap for Watch Next and app channels; bottom zoom room stays larger. -->

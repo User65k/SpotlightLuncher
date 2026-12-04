@@ -71,7 +71,7 @@ class FeaturedContentTest {
     }
 
     @Test
-    fun `most recent engagement comes first with id ties stable in catalog order`() {
+    fun `engagement time and id rank candidates with id ties stable in catalog order`() {
         val sameId = program(1, "tv.series").copy(lastEngagementTime = 20)
         val earlierId = program(1).copy(lastEngagementTime = 20)
         val laterId = program(2).copy(lastEngagementTime = 20)
@@ -79,6 +79,42 @@ class FeaturedContentTest {
         val oldest = program(0)
         val catalog = ContentCatalog(watchNext = listOf(laterId, oldest, sameId, newest, earlierId))
         assertEquals(listOf(newest, sameId, earlierId, laterId, oldest), featuredPrograms(catalog, enabled))
+    }
+
+    @Test
+    fun `watch next releases take app turns in first candidate order until unequal groups are exhausted`() {
+        val first = program(1, "tv.series").copy(lastEngagementTime = 60)
+        val second = program(2, "tv.series").copy(lastEngagementTime = 50)
+        val other = program(3).copy(lastEngagementTime = 40)
+        val thirdApp = program(4, "tv.other").copy(lastEngagementTime = 30)
+        val otherSecond = program(5).copy(lastEngagementTime = 20)
+        val third = program(6, "tv.series").copy(lastEngagementTime = 10)
+        val catalog = ContentCatalog(watchNext = listOf(third, otherSecond, thirdApp, other, second, first))
+
+        assertEquals(listOf(first, other, thirdApp, second, otherSecond, third), featuredPrograms(catalog, enabled))
+    }
+
+    @Test
+    fun `app turns start at the first final candidate not an earlier dismissed publication`() {
+        val dismissed = program(1).copy(lastEngagementTime = 50)
+        val first = program(2, "tv.series").copy(lastEngagementTime = 40)
+        val other = program(3).copy(lastEngagementTime = 30)
+        val otherSecond = program(4).copy(lastEngagementTime = 20)
+        val second = program(5, "tv.series").copy(lastEngagementTime = 10)
+        val catalog = ContentCatalog(watchNext = listOf(dismissed, first, other, otherSecond, second))
+        val preferences = enabled.copy(dismissedPrograms = setOf(dismissed.dismissal()))
+
+        assertEquals(listOf(first, other, second, otherSecond), featuredPrograms(catalog, preferences))
+    }
+
+    @Test
+    fun `the ten release limit is applied before app turns without admitting older publishers`() {
+        val catalog = ContentCatalog(watchNext = (1L..9L).map { program(it).copy(lastEngagementTime = 100 - it) } +
+            listOf(program(10, "tv.series").copy(lastEngagementTime = 90),
+                program(11, "tv.other").copy(lastEngagementTime = 89),
+                program(12, "tv.series").copy(lastEngagementTime = 88)))
+
+        assertEquals(listOf(1L, 10L) + (2L..9L).toList(), featuredPrograms(catalog, enabled).map { it.id })
     }
 
     @Test
@@ -102,6 +138,36 @@ class FeaturedContentTest {
         assertEquals(listOf(preview), featuredPrograms(catalog, channelsOnly))
         assertEquals(listOf(preview), featuredPrograms(catalog, enabled.copy(channelsEnabled = true, watchNextTypes = emptySet())))
         assertEquals(listOf(first, preview), featuredPrograms(catalog, enabled.copy(channelsEnabled = true)))
+    }
+
+    @Test
+    fun `channel picks take app turns combining sibling channels in saved order and keeping weighted order`() {
+        val first = channel(1, program(11), program(12))
+        val second = channel(2, program(21, "tv.series"), program(23, "tv.series").copy(weight = 10),
+            program(22, "tv.series").copy(weight = 10), owner = "tv.series")
+        val third = channel(3, program(31, "tv.other"), owner = "tv.other")
+        val sibling = channel(4, program(41, "tv.series"), owner = "tv.series")
+        val catalog = ContentCatalog(channels = listOf(first, second, third, sibling))
+        val preferences = channelsOnly.copy(channelOrder = listOf(
+            ChannelId("tv.series", 2), ChannelId("tv.movies", 1), ChannelId("tv.series", 4), ChannelId("tv.other", 3),
+        ))
+
+        assertEquals(listOf(22L, 11L, 31L, 23L, 12L, 21L, 41L), featuredPrograms(catalog, preferences).map { it.id })
+    }
+
+    @Test
+    fun `watch next and channel candidates share app turns after removing copies`() {
+        val fresh = program(1, "tv.series").copy(lastEngagementTime = 30, contentId = "new:one")
+        val second = program(2, "tv.series").copy(lastEngagementTime = 20)
+        val other = program(3).copy(lastEngagementTime = 10)
+        val catalog = ContentCatalog(watchNext = listOf(fresh, second, other), channels = listOf(
+            channel(1, program(4, "tv.other"), program(5, "tv.other"), owner = "tv.other"),
+            channel(2, program(6)),
+            channel(3, program(7, "tv.series"), program(101, "tv.series").copy(contentId = "new:one"), owner = "tv.series"),
+        ))
+        val preferences = enabled.copy(channelsEnabled = true, channelOrder = listOf(ChannelId("tv.other", 1)))
+
+        assertEquals(listOf(1L, 3L, 4L, 2L, 6L, 5L, 7L), featuredPrograms(catalog, preferences).map { it.id })
     }
 
     @Test
@@ -139,7 +205,7 @@ class FeaturedContentTest {
     }
 
     @Test
-    fun `saved channel order follows watch next new releases without using up their limit`() {
+    fun `an app keeps saved channel order after its watch next releases without using up their limit`() {
         val catalog = ContentCatalog(
             watchNext = (1L..12L).map { program(it).copy(lastEngagementTime = it) },
             channels = listOf(channel(1, program(21)), channel(2, program(22))),
@@ -161,7 +227,7 @@ class FeaturedContentTest {
             channel(1, sameContent, sameAction, sameTitle, sameRowId, remake),
             channel(2, otherPublisher, owner = "tv.series"),
         ))
-        assertEquals(listOf(1L, 104L, 105L), featuredPrograms(catalog, enabled.copy(channelsEnabled = true)).map { it.id })
+        assertEquals(listOf(1L, 105L, 104L), featuredPrograms(catalog, enabled.copy(channelsEnabled = true)).map { it.id })
     }
 
     @Test
