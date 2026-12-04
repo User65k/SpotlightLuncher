@@ -33,7 +33,7 @@ platform/
     │   │   ├── clock/
     │   │   │   └── AndroidClock.kt                  Clock on the system time, settings and time broadcasts
     │   │   ├── content/
-    │   │   │   ├── TvProviderContent.kt             TvContent: searchable, browsable Watch Next and preview listings, read only in a cancellable job
+    │   │   │   ├── TvProviderContent.kt             TvContent: searchable preview channels and visible programs, read only in a cancellable job
     │   │   │   ├── PreferencesContentSettings.kt    ContentSettings: separate opt-ins, Watch Next filters, channel choices, row order and local program removals
     │   │   │   ├── UriContentArtwork.kt             ContentArtwork<Bitmap>: one bounded local or remote image per job, with a bounded memory cache
     │   │   │   ├── PackageManagerContentSourceImages.kt ContentSourceImages<Bitmap>: a publishing app's logo or icon fitted to a bounded square in a job
@@ -183,9 +183,14 @@ Empty results can therefore be legitimate: these are published listings, not a w
 app's private catalog or viewing history.
 
 The adapter reads only Watch Next, channels of `TYPE_PREVIEW`, and preview programs belonging to
-those channels' publishing package. All three are filtered locally for `searchable = 1` and
-`browsable = 1`. Queries send no selection, selection arguments or sort order: AOSP rejects SQL
-selection from non-privileged readers. Missing or malformed required fields are skipped;
+those channels' publishing package. All three require `searchable = 1`. Channels are discovered
+regardless of their system `browsable` flag, which records the stock home screen's choice, not
+Luncher's. This includes empty channels, so their local toggles remain available before programs
+arrive. Watch Next and preview programs still require `browsable = 1`: an individual hidden
+program must not reappear just because its channel is enabled locally. Luncher does not change
+the system flags or ask publishers to populate empty channels. Queries send no selection,
+selection arguments or sort order: AOSP rejects SQL selection from non-privileged readers.
+Missing or malformed required fields are skipped;
 optional timing and weight fields default safely. Each table is scanned at most 2,000 rows, with
 at most 200 Watch Next cards, 60 channels, 40 programs per channel and 600 preview programs in
 all. Domain rules decide which of those to show and their order. The projections use the

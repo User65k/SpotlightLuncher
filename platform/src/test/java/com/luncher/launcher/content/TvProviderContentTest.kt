@@ -57,7 +57,7 @@ class TvProviderContentTest {
     ) + changes
 
     @Test
-    fun `only reads searchable browsable watch next preview channels and their publishers programs`() {
+    fun `reads searchable preview channels but only searchable browsable programs from their publishers`() {
         provider.data["watch_next_program"] = listOf(
             program(1, "last_engagement_time_utc_millis" to 1234L, "last_playback_position_millis" to 400L, "duration_millis" to 1000L),
             program(2, "searchable" to 0), program(3, "browsable" to 0), program(4, "watch_next_type" to 99),
@@ -79,13 +79,46 @@ class TvProviderContentTest {
         assertEquals(1234L, watch.lastEngagementTime)
         assertEquals(400L, watch.playbackPositionMillis)
         assertEquals(1000L, watch.durationMillis)
-        val channel = catalog.channels.single()
+        assertEquals(listOf(10L, 13L), catalog.channels.map { it.id })
+        val channel = catalog.channels.first()
+        assertTrue(catalog.channels.last().programs.isEmpty())
         assertEquals("Films", channel.title)
         assertEquals(listOf(5L), channel.programs.map { it.id })
         assertEquals(20, channel.programs.single().weight)
         assertEquals(listOf("watch_next_program", "channel", "preview_program"), provider.queries.toList())
         assertTrue(provider.onlyOutsideThreads)
         assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `channels disabled in the stock launcher remain discoverable with their eligible programs`() {
+        provider.data["channel"] = listOf(
+            mapOf("_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 0, "display_name" to "Picks"),
+            mapOf("_id" to 20, "package_name" to "com.other", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 0, "display_name" to "Empty"),
+            mapOf("_id" to 30, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 0, "browsable" to 0),
+        )
+        provider.data["preview_program"] = listOf(
+            program(1), program(2, "browsable" to 0), program(3, "searchable" to 0),
+            program(4, "package_name" to "com.other"), program(5, "channel_id" to 30),
+        )
+        val catalog = contentJob { adapter.read { false } }
+        assertEquals(listOf(10L, 20L), catalog.channels.map { it.id })
+        assertEquals(listOf("Picks", "Empty"), catalog.channels.map { it.title })
+        assertEquals(listOf(1L), catalog.channels.first().programs.map { it.id })
+        assertTrue(catalog.channels.last().programs.isEmpty())
+    }
+
+    @Test
+    fun `channel discovery does not require the system launcher visibility column`() {
+        provider.columns = arrayOf("_id", "package_name", "display_name", "type", "searchable")
+        provider.data["channel"] = listOf(
+            mapOf("_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1),
+            mapOf("_id" to 20, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to null),
+            mapOf("_id" to 30, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to "bad"),
+            mapOf("_id" to "bad", "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1),
+            mapOf("_id" to 40, "package_name" to "bad/package", "type" to "TYPE_PREVIEW", "searchable" to 1),
+        )
+        assertEquals(listOf(10L), contentJob { adapter.read { false } }.channels.map { it.id })
     }
 
     @Test

@@ -87,6 +87,9 @@ hide or uninstall its app.
 Optional TV content stays on the favorites page. In **Settings → TV content**, allow access to TV listings,
 then enable Watch Next, app channels, or both. Open **Watch Next apps** to choose among apps
 that publish Watch Next content, or **Channels** to turn individual published channels on or off.
+Channels need not be enabled on the stock home screen to appear here, and empty published
+channels can be toggled before their apps add content. Published channels are on in Luncher
+unless you turn them off; the **App channels** master switch controls whether they show.
 In Channels, press **Right** on a channel, then **Up/Down** to reorder it; **Left**, **OK** or
 **Back** ends moving. These choices affect only Luncher. Watch Next also has Continue watching,
 Next episode, New, and Watchlist filters, and shows playback progress when the app provides a

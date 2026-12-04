@@ -148,7 +148,8 @@ class TvProviderContent internal constructor(
         }
         val channels = linkedMapOf<Long, ContentChannel>()
         rows(CHANNELS, CHANNEL_COLUMNS, signal, ended) { row ->
-            if (channels.size < MAX_CHANNELS && row.visible() && row.text("type") == "TYPE_PREVIEW") {
+            // Channel browsable belongs to the system home screen, not Luncher's local choices.
+            if (channels.size < MAX_CHANNELS && row.number("searchable") == 1L && row.text("type") == "TYPE_PREVIEW") {
                 val id = row.number("_id")?.takeIf { it >= 0 }
                 val owner = row.text("package_name")?.takeIf(::validContentPackage)
                 if (id != null && owner != null) {
@@ -293,7 +294,7 @@ class TvProviderContent internal constructor(
         )
         val WATCH_COLUMNS = BASE_COLUMNS + arrayOf("watch_next_type", "last_engagement_time_utc_millis")
         val PREVIEW_COLUMNS = BASE_COLUMNS + arrayOf("channel_id", "weight")
-        val CHANNEL_COLUMNS = arrayOf("_id", "package_name", "display_name", "type", "searchable", "browsable")
+        val CHANNEL_COLUMNS = arrayOf("_id", "package_name", "display_name", "type", "searchable")
     }
 }
 
