@@ -71,11 +71,11 @@ its app row (with its banner) and can be opened like any app. Home seems to do n
 Luncher is already in front, because Luncher is the home screen.
 
 A debug build is an app of its own, so its activities' full name is e.g.
-`com.luncher.launcher.debug/com.luncher.launcher.home.HomeActivity`
+`io.github.user65k.spotlightluncher.debug/com.luncher.launcher.home.HomeActivity`
 ([`app/README.md`](../app/README.md#builds)):
 
 ```bash
-adb shell am start -n com.luncher.launcher.debug/com.luncher.launcher.home.HomeActivity
+adb shell am start -n io.github.user65k.spotlightluncher.debug/com.luncher.launcher.home.HomeActivity
 ```
 
 ## Saving a change to the device

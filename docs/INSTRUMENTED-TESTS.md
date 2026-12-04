@@ -42,6 +42,11 @@ its checks passed. `HomeActivityTest` therefore fails at once, saying so, while 
 home app. Re-enable the stock launcher first
 ([`EMULATORS.md`](EMULATORS.md#luncher-as-the-home-screen)).
 
+For `HomeKeyTest`, temporarily disable any other installed third-party home app, including an
+old Luncher build, and restore its previous enabled state afterwards. Once the test disables the
+stock launcher, two third-party home apps at the same priority otherwise open Android's chooser
+instead of the app under test. Disabling the other app preserves its data; don't uninstall it.
+
 The rest the tests take care of themselves, on any emulator or TV:
 
 - **The settled home screen**, after the boot and between tests, including Back on "USB drive
@@ -178,8 +183,8 @@ each test class's `waitUntil` calls with its own limit and window).
 - After a local run, AGP copies the files to
   `app/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected/<device>/`,
   except on API 22 and 23, where its copy fails (below); they stay on the device too, in the
-  test storage's folder (`/sdcard/Android/media/com.luncher.launcher.debug/additional_test_output/`
-  on API 33, `/sdcard/Android/data/com.luncher.launcher.debug/files/test_data/` on API 22), for
+  test storage's folder (`/sdcard/Android/media/io.github.user65k.spotlightluncher.debug/additional_test_output/`
+  on API 33, `/sdcard/Android/data/io.github.user65k.spotlightluncher.debug/files/test_data/` on API 22), for
   `adb pull`. The next run deletes both: copy what a failed run saved before running the tests
   again.
 

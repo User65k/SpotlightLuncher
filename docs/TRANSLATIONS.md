@@ -111,10 +111,10 @@ The English follows these rules; a translation keeps them as its language allows
 - **On an emulator,** from API 33 on, Luncher's own language can change without the device's:
 
   ```bash
-  adb shell cmd locale set-app-locales com.luncher.launcher.debug --locales el   # Greek
-  adb shell cmd locale set-app-locales com.luncher.launcher.debug --locales ar   # Arabic
-  adb shell cmd locale set-app-locales com.luncher.launcher.debug --locales zh-CN   # Simplified Chinese
-  adb shell cmd locale set-app-locales com.luncher.launcher.debug --locales ""   # the device's again
+  adb shell cmd locale set-app-locales io.github.user65k.spotlightluncher.debug --locales el   # Greek
+  adb shell cmd locale set-app-locales io.github.user65k.spotlightluncher.debug --locales ar   # Arabic
+  adb shell cmd locale set-app-locales io.github.user65k.spotlightluncher.debug --locales zh-CN   # Simplified Chinese
+  adb shell cmd locale set-app-locales io.github.user65k.spotlightluncher.debug --locales ""   # the device's again
   ```
 
   The apps' names and the device's own screens stay in the device's language. On older versions,

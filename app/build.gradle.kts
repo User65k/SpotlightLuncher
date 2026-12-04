@@ -9,7 +9,7 @@ android {
     namespace = "com.luncher.launcher"
 
     defaultConfig {
-        applicationId = "com.luncher.launcher"
+        applicationId = "io.github.user65k.spotlightluncher"
         // The version, changed by hand before each release (docs/RELEASING.md#versions). Both are
         // written out, as literals and before any other line naming them: F-Droid finds a
         // release's version by reading this file. The check after the android block keeps them
@@ -34,7 +34,7 @@ android {
     }
 
     buildTypes {
-        // A debug build is an app of its own, "Luncher (debug)" (src/debug/), so it installs next
+        // A debug build is an app of its own, "SpotlightLuncher (debug)" (src/debug/), so it installs next
         // to a release, which is signed with another key.
         debug {
             applicationIdSuffix = ".debug"

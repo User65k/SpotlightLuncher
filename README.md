@@ -1,20 +1,24 @@
+# SpotlightLuncher
+
 <p align="center">
-  <img src="docs/images/readme-banner.png" alt="Luncher" width="100%">
+  <img src="docs/images/readme-banner.png" alt="Inherited Luncher banner" width="100%">
 </p>
 
 <p align="center"><b>A lightweight and customizable Android TV launcher with an optional content feed.</b></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/APK-~370_KB-blue" alt="APK ~370 KB">
-  <a href="https://github.com/CVasilakis/luncher/releases/latest"><img src="https://img.shields.io/github/v/release/CVasilakis/luncher?logo=github" alt="GitHub release"></a>
+  <a href="https://github.com/User65k/SpotlightLuncher/releases/latest"><img src="https://img.shields.io/github/v/release/User65k/SpotlightLuncher?logo=github" alt="SpotlightLuncher release"></a>
   <img src="https://img.shields.io/badge/Android_TV-5.1%2B-3DDC84?logo=android&logoColor=white" alt="Android TV 5.1+">
 </p>
 
-<p align="center">This fork exists solely to add the Watch Next API and Content Channels to upstream.</p>
+<p align="center"><b>SpotlightLuncher</b> is an independent fork of <a href="https://github.com/CVasilakis/luncher">Luncher by CVasilakis</a>, adding favorites, Watch Next and app content channels.</p>
 
 <p align="center">It's made with privacy and performance in mind, to run smoothly even on old and weak Android TV devices, and still gives you plenty of customization options to shape it to your taste.</p>
 
 <p align="center">Also available in: <a href="README.zh-CN.md">简体中文</a></p>
+
+The banner artwork above is inherited from Luncher.
 
 ## Screenshots
 
@@ -25,12 +29,12 @@
 | ![Watch Next](docs/images/screenshots/watch-next.png) | ![App channels](docs/images/screenshots/channels.png) |
 | Continue watching with playback progress | Channel recommendations with details for the focused item |
 | ![A content card's menu](docs/images/screenshots/content-menu.png) | ![An app's menu](docs/images/screenshots/home-menu.png) |
-| Hold OK to remove a recommendation from Luncher's list | Hold OK on an app for more options |
+| Hold OK to remove a recommendation from SpotlightLuncher's list | Hold OK on an app for more options |
 | ![The settings](docs/images/screenshots/settings.png) | ![The background editor](docs/images/screenshots/background.png) |
 | Settings and optional TV content | Pick a wallpaper, and dim or blur it |
 
 Screenshots show this fork with optional TV content enabled. Third-party app logos, posters and
-wallpaper shown in them are not covered by Luncher's MIT license.
+wallpaper shown in them are not covered by SpotlightLuncher's MIT license.
 
 ## Features
 
@@ -51,125 +55,40 @@ wallpaper shown in them are not covered by Luncher's MIT license.
 - [x] App content channels with individual channel toggles and custom ordering (Android 8.0+)
 - [x] A Featured slideshow of Watch Next new releases and app channel picks (Android 8.0+)
 
+Detailed behavior for developers and agents: [home-screen specification](feature/home/README.md#the-home-screen).
+
 **On the way**
 
-- [ ] Stay on top of Luncher's upstream and merge new features and fixes
+- [ ] Keep up with upstream Luncher and merge new features and fixes
 - [ ] Some kind of plugin system for streaming guides?
 
-Have an idea? Suggest it in the [issues](https://github.com/CVasilakis/luncher/issues). If it fits Luncher's [design principles](#design-principles), it has a good chance of joining the list above.
+Have an idea? Suggest it in this fork's [issues](https://github.com/User65k/SpotlightLuncher/issues). If it fits SpotlightLuncher's [design principles](#design-principles), it has a good chance of joining the list above.
 
 ## Design principles
 
 - **Instant startup** and **minimal memory usage**, with no background services.
-- **Offline app grid:** no account or tracking service. Optional TV content can load posters from the publishing apps' image URLs.
+- **Offline app grid:** no account, analytics or tracking service.
 - **No frameworks or dependencies:** just plain Kotlin.
 - **No APP Specific Features:** no special support for any app, just a generic android APIs.
 
-## Favorites and apps
-
-The home screen shows your favorites instead of the full app grid. With no favorites, **Apps**
-opens the grid. Hold **OK** on an app in the grid and choose **Add to favorites** to add a shortcut;
-the app stays in the grid. **PROG_RED** (the red button) on a grid app toggles its favorite status.
-Press **INFO** on a favorite or grid app to open its app details in the device's settings, the
-same as **App info** in its long-press menu.
-
-Hold **OK** on a favorite to **Move** it or **Remove from favorites**. While moving, **Left/Right**
-reorders the line and **Up/Down** moves the app between the two lines. **OK** or **Back** saves the
-arrangement. An empty second line is hidden except while moving. Long lines scroll horizontally.
-
-At the leftmost favorite of either line, press **Left** to slide in the grid; **Right** at the
-rightmost favorite also opens it. The grid focuses the matching row's opposite edge (or its top
-row if there is no second row). **Back**, or **Left/Right** past a grid row's edge, returns to the
-favorite you left. From anywhere—including content rows, menus and settings—**Home** returns
-to the startup view, focused on the first favorite (or **Apps** when there are none).
-Favorites and the grid keep separate orders. Removing a favorite does not hide or uninstall its app.
-
-## Watch Next and app channels
-
-Optional TV content stays on the favorites page. In **Settings → TV content**, allow access to TV listings,
-then enable Watch Next, app channels, or both. Open **Watch Next apps** to choose among apps
-that publish Watch Next content, or **Channels** to turn individual published channels on or off.
-Channels need not be enabled on the stock home screen to appear here, and empty published
-channels can be toggled before their apps add content. Published channels are on in Luncher
-unless you turn them off; the **App channels** master switch controls whether they show.
-On the home screen, a left chevron appears beside a channel's first card. Press **Left** to
-reorder that row: **Up/Down** moves it among the shown channels, **Left** hides it, and **Right**,
-**OK** or **Back** ends moving. Rows slide past each other as they swap positions. Delete and move
-icons replace the chevron while moving. Re-enable
-a hidden row in **Settings → TV content → Channels**. Watch Next stays above the app channels.
-In Channels, press **Right** on a channel, then **Up/Down** to reorder it; **Left**, **OK** or
-**Back** ends moving. These choices affect only Luncher. Watch Next also has Continue watching,
-Next episode, New, and Watchlist filters, and shows playback progress when the app provides a
-duration. Both features are off by default, and require Android 8.0 or newer with a compatible
-TV listings provider.
-
-Content cards use the app grid's image size and spacing, keeping the publisher's poster proportions,
-including narrow portrait posters, without cropping them to landscape. Long titles end in an
-ellipsis and scroll while their card is focused. Channel headings identify the source app instead of repeating it under
-every card. A two-line area below the channel row shows only the focused card's description and
-clears when focus leaves, without moving the row.
-
-Hold **OK** on a Watch Next or channel card and choose **Remove from list** to hide it. Luncher
-remembers the removal locally; it does not change the source app's lists or TV listings. Matching
-copies across that app's channels are hidden together, but a channel removal does not hide its
-Watch Next copy. Removed items are also excluded from Featured. Removing a Continue watching
-card does not make its show return as a channel recommendation in Featured while it remains in
-enabled Watch Next content.
-
-The Featured slideshow above the favorites shows Watch Next new releases while its **New**
-filter is enabled, plus up to four picks from each enabled app channel. Channel picks exclude
-content already in Watch Next; for a show, no other episode is featured while one is in Watch
-Next. Channel picks also work with Watch Next off. Picks alternate between publishing apps:
-the first item from each app, then the second, and so on. Each slide shows the publishing app's logo
-and available details. Press **Up** from the first app row
-to focus it, **Left/Right** to browse, and **OK** to open the shown content. **Down** returns to
-the app you left; **Up** reaches settings. It advances every 10 seconds when not focused, without
-taking focus from your apps. Artwork starts at the screen's top behind the clock and settings,
-fading into your wallpaper at the left and underneath the favorites, fully transparent before
-the TV's bottom margin.
-The focus outline surrounds only the source branding and title, not the description. Nothing is
-shown or reserved while the first poster and branding load in the background. The slideshow
-respects the same source filters and hidden apps; its captions and artwork scroll away as you
-move down to the content rows.
-
-Only content the source apps publish and make readable can appear. This is not access to a
-streaming service's whole catalog, and some apps publish nothing a third-party launcher can read.
-Selecting a card opens its publishing app, which handles playback, sign-in and subscriptions.
-Hiding an app also hides its published cards.
-
-Posters load asynchronously for visible cards, with accessible local artwork or the app's image
-as a placeholder. Watch Next, channel and Featured artwork is cached locally across app restarts,
-shared wherever the same image is used. Images no longer published or belonging only to disabled
-channels or filtered-out content are removed after the listings refresh. The disk cache is limited
-to 64 MiB; older images can be evicted to make room, and Android may reclaim the cache.
-Missing, refused or failed artwork keeps the fallback. Remote image requests
-disclose the device's IP address and the requested image URL to the image host. Luncher adds no
-account, analytics or tracking service. Turning off both content features stops these requests;
-the app grid and picture library still work offline. HTTPS and plain HTTP artwork are supported,
-including images published by home media servers. HTTP is unencrypted: others on the network
-may read or alter the picture and its URL, including any access parameters the publisher puts
-in it. HTTPS certificate verification stays enabled, and HTTPS-to-HTTP redirects are refused.
-
-TV listings access is requested only from the content settings. Being the default home app does
-not itself grant it. Firmware that does not offer a working permission prompt may need an ADB
-grant, if its provider supports the standard permission:
-
-```bash
-adb shell pm grant com.luncher.launcher android.permission.READ_TV_LISTINGS
-```
-
-For a debug build use `com.luncher.launcher.debug`. This grant does not expose private or
-non-searchable listings, and cannot add a missing TV provider.
+**TV content and privacy:** Watch Next and app channels are off by default. When enabled,
+remote artwork requests disclose your IP address and requested image URLs to image hosts;
+plain HTTP is unencrypted. Turning both features off stops these requests; the app grid and
+picture library work offline. See [artwork and privacy details](feature/home/README.md#artwork-and-privacy).
 
 ## Install
 
-You can download Luncher from any of the sources below. Its builds are [reproducible](https://f-droid.org/en/docs/Reproducible_Builds/) and signed with my key, so all three sources offer the exact same app, and you can switch between them for updates without reinstalling.
+Download SpotlightLuncher from this fork's [GitHub releases](https://github.com/User65k/SpotlightLuncher/releases/latest). APK filenames remain `luncher-vX.Y.Z.apk`.
 
 <p align="center">
-  <a href="https://github.com/CVasilakis/luncher/releases/latest"><img src="https://raw.githubusercontent.com/Kunzisoft/Github-badge/main/get-it-on-github.png" alt="Get it on GitHub" height="80"></a>
+  <a href="https://github.com/User65k/SpotlightLuncher/releases/latest"><img src="https://raw.githubusercontent.com/Kunzisoft/Github-badge/main/get-it-on-github.png" alt="Get SpotlightLuncher on GitHub" height="80"></a>
 </p>
 
-Once installed, Luncher shows up in your TV's list of apps. You can open it from there to try it out, but the Home button on the remote still takes you back to the TV's own launcher. The steps to make it your default home screen depend on the device. The guides below cover the two most common systems: Google TV, found on many smart TVs, projectors and streaming sticks, and Fire OS, found on Amazon's Fire TV devices. The newest Fire TV devices run Vega OS instead, which can't run Android apps, so Luncher doesn't work on them. Make sure you understand a command before you run it, and if you're unsure, feel free to ask in the [issues](https://github.com/CVasilakis/luncher/issues).
+Release builds appear as **SpotlightLuncher** and use application ID `io.github.user65k.spotlightluncher`. Debug builds appear as **SpotlightLuncher (debug)** and use `io.github.user65k.spotlightluncher.debug`.
+
+These are separate apps: release and debug builds can be installed side by side with each other and alongside upstream Luncher or prior fork builds using the old `com.luncher.launcher` ID (`com.luncher.launcher.debug` for debug). They are not in-place updates for Luncher or old-ID builds, and **settings, favorites and the picture library are not migrated automatically** from those apps. Do not use upstream Luncher's GitHub, F-Droid or Google Play downloads as updates for this fork.
+
+Once installed, SpotlightLuncher shows up in your TV's list of apps. You can open it from there to try it out, but the Home button on the remote still takes you back to your current default launcher. The steps to make it your default home screen depend on the device. If another launcher such as Luncher is also installed, choose **SpotlightLuncher** in the home-app chooser or your device's default-app settings. The guides below cover the two most common systems: Google TV, found on many smart TVs, projectors and streaming sticks, and Fire OS, found on Amazon's Fire TV devices. The newest Fire TV devices run Vega OS instead, which can't run Android apps, so SpotlightLuncher doesn't work on them. Make sure you understand a command before you run it, and if you're unsure, feel free to ask in this fork's [issues](https://github.com/User65k/SpotlightLuncher/issues).
 
 <details>
 <summary><b>Google TV</b></summary>
@@ -200,19 +119,19 @@ On Google's own system images, the stock launcher is:
 | Android TV 8.0 and newer | `com.google.android.tvlauncher` |
 | Google TV | `com.google.android.apps.tv.launcherx` |
 
-TV makers may replace it with their own, so check with the commands above. Disable the stock launcher so that Home opens Luncher:
+TV makers may replace it with their own, so check with the commands above. Disable the stock launcher so that Home opens SpotlightLuncher:
 
 ```bash
 adb shell pm disable-user --user 0 <package>
 ```
 
-Then check that Home opens Luncher, with the `resolve-activity` command above. Some TVs have a fallback home screen that comes first once the stock launcher is disabled. If the command names another app, disable that one too. On some Google TV devices, it's the setup wizard's recovery screen:
+Then check that Home opens SpotlightLuncher, with the `resolve-activity` command above. Some TVs have a fallback home screen that comes first once the stock launcher is disabled. If the command names another app, disable that one too. On some Google TV devices, it's the setup wizard's recovery screen:
 
 ```bash
 adb shell pm disable-user --user 0 com.google.android.tungsten.setupwraith/.RecoveryActivity
 ```
 
-To undo it, run `adb shell pm enable` with each name you disabled. Don't uninstall Luncher while the stock launcher is disabled, or Home has nowhere to go.
+To undo it, run `adb shell pm enable` with each name you disabled. Don't uninstall SpotlightLuncher while the stock launcher is disabled unless another home app is available, or Home has nowhere to go.
 
 </details>
 
@@ -225,7 +144,7 @@ Connect to the Fire TV with adb: turn on ADB debugging in its developer options,
 adb install luncher-vX.Y.Z.apk
 ```
 
-On Fire OS, the simplest way to make Luncher your default home screen is Launcher Manager, an app made for exactly that:
+On Fire OS, the simplest way to make SpotlightLuncher your default home screen is Launcher Manager, an app made for exactly that:
 
 - [Launcher Manager (for Fire OS)](https://xdaforums.com/t/app-firetv-noroot-launcher-manager-change-launcher-without-root.4176349/) (XDA Forums)
 
@@ -243,8 +162,8 @@ Luncher felt like a good base to start from, since its code is clean, has tests 
 
 ## For developers
 
-For how to build Luncher, how the code is organized and how it's tested, see [`docs/`](docs/README.md). If you're developing under WSL2, the [android-tv-wsl-dev-tools](https://github.com/CVasilakis/android-tv-wsl-dev-tools) scripts create, start and stop Android TV emulators from the command line, without the need for Android Studio. Development happens on the `beta` branch. Pull requests with new features and translations are welcome, targeting `beta`.
+For how to build SpotlightLuncher, how the code is organized and how it's tested, see [`docs/`](docs/README.md). Kotlin namespaces and class names retain the upstream names; the installed application IDs are listed [above](#install). If you're developing under WSL2, the [android-tv-wsl-dev-tools](https://github.com/CVasilakis/android-tv-wsl-dev-tools) scripts create, start and stop Android TV emulators from the command line, without the need for Android Studio. Development happens on the `main` branch. Pull requests with new features and translations are welcome, targeting `main`.
 
 ## License
 
-Luncher is under the MIT License ([`LICENSE`](LICENSE)), except its icon and banner, the store listing's images, this page's banner and the archived launch screen's graphics, which are derived from Android Open Source Project artwork and are under the Apache License 2.0 ([`app/README.md`](app/README.md#license)). Wallpaper credit: [Guang Cao/Getty Images](https://bingwallpaper.anerg.com/detail/us/AbrahamCanada).
+SpotlightLuncher and its upstream Luncher are under the MIT License ([`LICENSE`](LICENSE)), except the icon and banner, the store listing's images, this page's banner and the archived launch screen's graphics, which are derived from Android Open Source Project artwork and are under the Apache License 2.0 ([`app/README.md`](app/README.md#license)). Wallpaper credit: [Guang Cao/Getty Images](https://bingwallpaper.anerg.com/detail/us/AbrahamCanada).

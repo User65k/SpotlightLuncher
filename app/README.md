@@ -31,7 +31,7 @@ app/
 │                                     SamplePictures, StalledPictures, GrantedPictures, ShareSender; and their
 │                                     own tests
 ├── src/debug/res/
-│   ├── values/strings.xml            the debug build's name, "Luncher (debug)"
+│   ├── values/strings.xml            the debug build's name, "SpotlightLuncher (debug)"
 │   └── drawable/                     its banner and icon: the release's with an amber DEBUG stripe
 └── src/main/
     ├── AndroidManifest.xml           TV features, the app's name, icon and banner, the entry points' intent filters (home, share)
@@ -57,7 +57,7 @@ built.
 | `android:name=".LuncherApplication"` | Creates the `AppGraph` that activities get their ports from. |
 | `READ_TV_LISTINGS` | Optional cross-app searchable TV listings on API 26+: requested only by an explicit action in the content settings. Neither HOME status nor this grant exposes non-searchable content. |
 | `INTERNET` | Posters for visible, enabled TV content. No account or tracking service; with both content opt-ins off, the grid and picture library stay offline. |
-| `usesCleartextTraffic="true"` | Published artwork may use plain HTTP, including home media servers. Without this, Android blocks those images before the URI adapter can read them. HTTPS verification, rejection of HTTPS-to-HTTP redirects and all adapter bounds stay in place; the privacy tradeoff is in the [root README](../README.md#watch-next-and-app-channels). |
+| `usesCleartextTraffic="true"` | Published artwork may use plain HTTP, including home media servers. Without this, Android blocks those images before the URI adapter can read them. HTTPS verification, rejection of HTTPS-to-HTTP redirects and all adapter bounds stay in place; the privacy tradeoff is in the [home feature's artwork notes](../feature/home/README.md#artwork-and-privacy). |
 | `uses-feature android.software.leanback required=true` | TV-only app. |
 | `uses-feature android.hardware.touchscreen required=false` | Touchscreen is otherwise assumed required, which excludes TVs (e.g. on Google Play). |
 | `android:banner` | The 16:9 image the Android TV launcher shows for an app. |
@@ -80,11 +80,15 @@ build merges the two; the share's, and the settings panels' entries, in
 ./gradlew assembleRelease    # app/build/outputs/apk/release/app-release-unsigned.apk (R8 minified)
 ```
 
-A debug build is an app of its own, `com.luncher.launcher.debug`, labeled "Luncher (debug)"
-and with an amber DEBUG stripe across its icon and banner (`src/debug/`), so it installs next to
-a release, which is signed with another key. Its classes keep the package `com.luncher.launcher`,
-so its activities' full name is e.g.
-`com.luncher.launcher.debug/com.luncher.launcher.home.HomeActivity`.
+The release application ID is `io.github.user65k.spotlightluncher`, labeled "SpotlightLuncher".
+It is separate from upstream Luncher, so both can be installed together, with separate app data.
+The code's namespaces and class names stay under `com.luncher.launcher` to keep upstream merges
+small; they are not the installed application's ID.
+
+A debug build is an app of its own, `io.github.user65k.spotlightluncher.debug`, labeled
+"SpotlightLuncher (debug)" and with an amber DEBUG stripe across its icon and banner (`src/debug/`),
+so it installs next to a release, which is signed with another key. Its activities' full name is e.g.
+`io.github.user65k.spotlightluncher.debug/com.luncher.launcher.home.HomeActivity`.
 
 Builds have the version set in `build.gradle.kts`, the last release's between releases
 ([`docs/RELEASING.md`](../docs/RELEASING.md#versions)). The release APK is unsigned and can't be

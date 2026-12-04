@@ -245,8 +245,8 @@ jobs:
         if: failure() || cancelled()
         run: |
           mkdir -p app/build/failures
-          for dir in /sdcard/Android/media/com.luncher.launcher.debug/additional_test_output \
-                     /sdcard/Android/data/com.luncher.launcher.debug/files/test_data; do
+          for dir in /sdcard/Android/media/io.github.user65k.spotlightluncher.debug/additional_test_output \
+                     /sdcard/Android/data/io.github.user65k.spotlightluncher.debug/files/test_data; do
             timeout 60 adb pull "$dir" app/build/failures/ 2> /dev/null || true
           done
           ls -R app/build/failures

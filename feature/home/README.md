@@ -1,7 +1,8 @@
 # feature/home/
 
-The home screen, `:feature:home`: the top bar with the time and the settings entry, the app tiles,
-their menu and moving an app, and the wallpaper behind them. What a feature module holds and may use: [`../README.md`](../README.md); the
+SpotlightLuncher's home screen, `:feature:home`: the top bar with the time and the settings entry,
+favorites and the app grid, their menus and moving apps, optional TV content and Featured, and
+the wallpaper behind them. What a feature module holds and may use: [`../README.md`](../README.md); the
 rules it follows: [`../../docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md).
 
 | | |
@@ -82,6 +83,8 @@ prepared masks and fixed shaders, refreshed once when its size or prepared pictu
 Their focus, held styling, placement and frosted backdrop remain independent. The state is kept
 only by the live tile views, not in another process-wide image cache.
 
+### Favorites and apps
+
 Favorites are the default app surface. `home_favorites` uses `AppTilesView` with the domain's
 `TileFavorites` layout: two independently ordered horizontal lines, with the second hidden when
 empty except in `FavoriteMoveMode`. Both lines retain the grid's tile size and appearance and
@@ -109,16 +112,22 @@ on the favorites page; the top bar is shared by both pages. Each slide updates t
 so frosted backdrops and menu placement follow their actual positions. Entering the grid cancels
 Featured's pending artwork and rotation until the favorites page returns, keeping the ready slide.
 
-The favorites menu offers Move and Remove from favorites instead of Hide. The grid menu offers
-Add to favorites or Remove from favorites without changing grid order. `FavoriteMoveSession`
-owns reordering and transfers between lines; `FavoriteMoveMode` forwards arrows, holds the tile,
-shows empty drop targets, and saves on OK, Back or stopping. Membership and both line orders live
-in `AppArrangement`, preserving hidden or temporarily missing apps independently of grid order.
+Hold OK on a favorite to open its menu, which offers Move and Remove from favorites instead of
+Hide. The grid's long-press menu offers Add to favorites or Remove from favorites without changing
+grid order. Adding a favorite leaves the app in the grid; removing a favorite neither hides nor
+uninstalls the app. While moving a favorite, Left/Right reorders its line and Up/Down transfers it
+between the two lines. `FavoriteMoveSession` owns these changes; `FavoriteMoveMode` forwards the
+keys, holds the tile, shows empty drop targets, and saves on OK, Back or stopping. Membership and
+both line orders live in `AppArrangement`, preserving hidden or temporarily missing apps
+independently of grid order.
+
 INFO on either app page invokes the same App info action as the tile's menu, only when that
-settings page exists. PROG_RED toggles the focused grid app's favorite membership through the
-same arrangement rules. Both act once on a tracked, uncancelled release, not while moving an
-app or channel; neither acts on content cards or the settings gear, and PROG_RED does nothing
-on favorites or the Apps entry.
+settings page exists. PROG_RED (the remote's red button) toggles the focused grid app's favorite
+membership through the same arrangement rules. Both act once on a tracked, uncancelled release,
+not while moving an app or channel; neither acts on content cards or the settings gear, and
+PROG_RED does nothing on favorites or the Apps entry.
+
+### The app grid
 
 The top bar stays in place on both pages, with the time and date in the device's language and
 hour format. Below it, the full app grid contains the TV apps (activities with `MAIN` + `LEANBACK_LAUNCHER`) as tiles of
@@ -441,36 +450,69 @@ kept file. The wallpaper takes about 8 MB of memory at 1080p while shown, its fr
 
 ### Focus
 
-Left and Right go to the next tile along the row, and do nothing at its ends. Up and Down go to the
+Within the full app grid, Left and Right go to the next tile along the row; at its ends,
+`HomeBody` returns to the favorites page ([above](#favorites-and-apps)). Up and Down go to the
 next row's tile nearest across, which in full rows is the one right above or below; of two as
 near, which a centered row half a column off puts on either side, the left one. Right after a move
 Up or Down, the opposite key goes back to the tile it came from, even where another is as near or
 nearer, so Down then Up is always a round trip; a move Left or Right forgets the way back. Up out
-of the first row reaches a ready [featured slideshow](#featured-new-releases), then the top bar,
-or the bar directly without it. At every other edge the focus stays, except Down from the
-bottom row when optional content is present (below).
+of the first row reaches the top bar. On the favorites page it first reaches a ready
+[featured slideshow](#featured-new-releases), or the bar directly without one; Down from the
+bottom favorites line reaches optional content when present ([below](#optional-content-rows)).
+Down out of the full app grid's bottom row stays there.
 
-`TileFocus` (`:domain`) decides all of this; `AppTilesView` asks it in `focusSearch`, and forgets
+`TileFocus` (`:domain`) decides tile-to-tile navigation; `AppTilesView` asks it in `focusSearch`, and forgets
 its last move whenever a tile moves. Android's own search would go to the nearest view that way
 anywhere on the screen: past a row's end to a tile of another row, and to the settings gear, which
 on a 1080p TV ends a pixel right of the last tile, as the tiles' width rounds down. It only takes
-Up out of the tiles when no ready slideshow supplies that edge.
+Up out of the tiles when no ready slideshow supplies that edge. `HomeBody` handles the page
+handoffs and the favorites' Featured and content edges.
 
 ### Optional content rows
 
-The app grid stays the app grid: no app rows, no change to its tiles, alignment, menus, stored
-order or move mode. `HomeBody` gives it the viewport below the fixed top bar, less a ready
-featured header where one exists; the grid keeps its own scrolling when it has more apps.
-With no ready header it has exactly the original viewport height. Published content follows
-this whole section, always starting at the body's original height. Down from the grid's bottom row reaches the first content card; Up
-from that row returns to the tile it left, or a remaining tile if that app was removed. Without
-apps, Down from the settings gear reaches the first content card, and Up returns to the gear.
-With apps, Down from the gear stays in the grid, even when scrolling has put a content card
-closer to it on screen. An app being moved never leaves the grid for content.
+Published content stays on the [favorites page](#favorites-and-apps), never in the separate app
+grid, which keeps its own tiles, alignment, menus, stored order, move mode and scrolling.
+`HomeBody` gives favorites the viewport below the fixed top bar, less a ready Featured header
+where one exists. Without one it has the original viewport height. Published content follows
+this whole section, starting at the body's original height. Down from the bottom favorites line
+reaches the first content card; Up returns to the tile it left, or a remaining tile if that app
+was removed. With no favorites, Down from the Apps entry reaches content, and Up returns to that
+entry. Down from the settings gear reaches the active app page, not a content card that scrolling
+has put closer to it. An app being moved never leaves its app surface for content.
 
-`HomeContent` follows `ContentSettings` from `onStart` to `onStop`. Both master opt-ins default
-to off: without either, no provider is watched or read, and no content changes the layout. With
-an opt-in, `TvContent` is watched over the same lifetime. Once subscribed, home calls its main-thread
+#### TV listings access
+
+Watch Next and app channels require Android 8.0 or newer with a compatible TV listings provider.
+Both master switches are off by default. In **Settings → TV content**, allow access to TV listings,
+then enable Watch Next, app channels, or both. **Watch Next apps** selects publishing apps;
+Watch Next's type filters are Continue watching, Next episode, New and Watchlist. **Channels**
+controls individual published channels. These choices affect only SpotlightLuncher: channels need
+not be enabled on the stock home screen, and empty published channels can be toggled before their
+apps add content. Published channels are on unless individually disabled; the **App channels**
+master switch controls whether they show. Watch Next stays above the app channels.
+
+In Channels, Right on a channel starts reordering, Up/Down moves it, and Left, OK or Back ends
+editing. A channel hidden from the home screen can be re-enabled in this same settings list.
+Home-screen row editing is described [below](#reading-and-showing-content); both screens share
+one saved order and visibility.
+
+TV listings access is requested only from the content settings; being the default home app does
+not itself grant it. Firmware without a working permission prompt may need an ADB grant, if its
+provider supports the standard permission:
+
+```bash
+adb shell pm grant io.github.user65k.spotlightluncher android.permission.READ_TV_LISTINGS
+```
+
+For a debug build use `io.github.user65k.spotlightluncher.debug`. This grant does not expose private
+or non-searchable listings, and cannot add a missing TV provider. These are installed application
+IDs, not the unchanged Kotlin namespace or activity class names.
+
+#### Reading and showing content
+
+`HomeContent` follows `ContentSettings` from `onStart` to `onStop`. With both master opt-ins off,
+no provider is watched or read, and no content changes the layout. With an opt-in, `TvContent`
+is watched over the same lifetime. Once subscribed, home calls its main-thread
 `refresh` to recheck the grant and provider recovery, then returns. The required notification
 starts the one initial read, whether it arrives synchronously or is posted to main; home never
 starts a second read alongside it. Resuming from a panel while still started rechecks it too;
@@ -482,8 +524,8 @@ new event drops the old request, and stopping home cancels queued work and preve
 from reaching its views.
 
 `contentRows` in `:domain` supplies the order, filters and bounds, including the per-source
-controls, individual channel choices and ordering, and Watch Next types. The screen passes source names and excludes Luncher and packages
-whose launchable activities are all hidden. It renders only the domain's bounded rows and cards.
+controls, individual channel choices and ordering, and Watch Next types. The screen passes source
+names and excludes SpotlightLuncher and packages whose launchable activities are all hidden. It renders only the domain's bounded rows and cards.
 A card's title and the Watch Next source label use the same outlined text as the top bar.
 Long titles end in an ellipsis without focus and use Android's repeating marquee only while the
 card and its window have focus; opening a menu or leaving the card restores the ellipsis without
@@ -509,16 +551,19 @@ shapes align their captions at the bottom of the strip. Watch Next and app chann
 8 dp gap between the heading and the card strip. Each row has 16 dp of bottom gap in addition
 to the strip's bottom focus-zoom clearance.
 
-OK calls `ContentLauncher.open` with the published program; a refused action shows a translated
-toast. Home neither parses nor starts a program's launch intent itself. When a Watch Next program
-provides a positive duration, a small accent-colored progress bar lies flush with the poster's
+Only content the source apps publish and make readable can appear; some apps publish nothing a
+third-party launcher can read. This is not access to a streaming service's whole catalog. OK calls
+`ContentLauncher.open` with the published program; its publishing app handles playback, sign-in
+and subscriptions, and a refused action shows a translated toast. Home neither parses nor starts
+a program's launch intent itself. When a Watch Next program provides a positive duration, a small
+accent-colored progress bar lies flush with the poster's
 bottom and sides, clipped with it by the same rounded outline. Its published playback position
 is clamped to that duration; unknown durations and channel cards have no bar. The overlay changes
 neither the card's size nor its focus behavior.
 
 Holding OK on a card opens `HomeActivity`'s `MenuDialog` with **Remove from list**, explicitly
-noting that it only hides the item in Luncher. `OkHold` consumes the release so it cannot also
-open the program. The action saves `program.dismissal()` in `ContentPreferences.dismissedPrograms`
+noting that it only hides the item in SpotlightLuncher. `OkHold` consumes the release so it cannot
+also open the program. The action saves `program.dismissal()` in `ContentPreferences.dismissedPrograms`
 through `ContentSettings`, never writing to the app's provider. Its identity is the package
 and provider table (Watch Next or preview), plus the public content ID or, without one, the exact
 intent URI, not a provider row ID. A republished row therefore stays hidden while that identity
@@ -548,6 +593,16 @@ first card even if the publisher moves another program ahead of it.
 An app-list change does not take focus away from content. Body scrolling also updates the grid's
 window origin, which its Frosted tiles and tile-menu/picker placement use.
 
+#### Artwork and privacy
+
+Remote artwork requests disclose the device's IP address and the requested image URL to the
+image host. SpotlightLuncher adds no account, analytics or tracking service. Turning off both
+content features stops these requests; the app grid and picture library still work offline.
+HTTPS and plain HTTP artwork are supported, including images from home media servers. HTTP is
+unencrypted: others on the network may read or alter the picture and its URL, including any
+access parameters the publisher puts in it. HTTPS certificate verification stays enabled, and
+HTTPS-to-HTTP redirects are refused.
+
 Artwork is requested only for cards on screen, at their displayed image dimensions, one image
 per `LatestRequest` job at `JobPriority.CONTENT_ARTWORK`. A source app's own banner or icon card
 shows immediately through `HomeGraph.appBanners`, the uncached app-owned images: content-sized
@@ -562,9 +617,11 @@ into view; visible cards reuse their source image and image drawable as the body
 cards cancel their requests and release their bitmaps; home stopping does that for every card
 and clears the shared placeholders. Only metadata and focus survive in the views after a return.
 
-The shared URI artwork adapter keeps sources independently of those visible views
-([its memory and disk caches](../../platform/README.md#artwork)). `HomeContent` owns cache
-retention for rows and Featured together: a separate `LatestRequest` at `JobPriority.CONTENT`
+The shared URI artwork adapter caches Watch Next, channel and Featured images across app restarts,
+sharing an image wherever the same URI is used, independently of those visible views. Cache bounds,
+eviction and Android's cache cleanup are described with [the adapter](../../platform/README.md#artwork).
+`HomeContent` owns cache retention for rows and Featured together: a separate `LatestRequest`
+at `JobPriority.CONTENT`
 calls `contentArtworkUris` and `ContentArtwork.retain` in a job. It uses the full eligible
 catalog with the current filters and hidden/own package exclusions, never row/card limits,
 Featured picks or visibility. Thus a shared URI survives as long as any eligible program
@@ -585,6 +642,8 @@ obsolete one, and stopping cancels pending or running cleanup without submitting
 set. A cancelled sweep is retried on return once a fresh catalog, or a known empty state,
 is authoritative. Cache retention is cancellable best-effort work, not a transaction that
 rolls back deletions already made.
+
+#### Tests
 
 `ContentCardViewTest` checks playback fractions, invalid times, unknown duration, flush clipped
 progress, grid-sized poster proportions, inactive title ellipses, focused-only title marquees,
@@ -609,8 +668,9 @@ For real-key integration tests in `:app`, the stable IDs are `home_body`, `home_
 `home_content_progress`, `home_content_title` and `home_content_item_description`. A row's tag is
 its domain ID (`watch_next` or `channel:<package>:<channel-id>`); a card's tag is
 `<package>:<program-id>`. IDs within rows repeat,
-so scope a card matcher to its row. Exercise Down through the full grid, Down into content, both
-horizontal edges, Up back to the same grid tile, OK, settings toggles while home is started, and
+so scope a card matcher to its row. Exercise grid/favorites page handoffs, Down from favorites or
+the Apps entry into content, both horizontal content edges, Up back to the departed favorite or
+Apps entry, OK, settings toggles while home is started, and
 Home/return during a queued or running artwork load. The content menu's real-key checks cover
 held OK without launching, cancelling the menu, and removals surviving provider refreshes and
 leaving and returning to home. `HomeContentTest` also compares both rows' poster sizes and image
@@ -633,8 +693,9 @@ episodes of their show: removing Continue must not bring the show back through F
 filtered poster disappears immediately even when the ordinary rows do not change. No second
 provider read or observer is needed.
 
-The header never takes initial focus. Up from the first app row reaches it; Left/Right moves
-backward/forward with wraparound, skipping unusable artwork, and OK opens the shown program
+The header stays above favorites on their page, follows the same source filters and hidden apps,
+and never takes initial focus. Up from the first favorites line (or the Apps entry) reaches it;
+Left/Right moves backward/forward with wraparound, skipping unusable artwork, and OK opens the shown program
 through `ContentLauncher`. Down returns to the departed app, or a remaining tile if it was
 removed; Up reaches the settings entry. A focused header keeps focus when the apps refresh;
 filtering it away returns focus to the grid. `FeaturedContentView` stays `GONE`, reserving no

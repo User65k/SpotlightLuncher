@@ -832,17 +832,17 @@ Luncher can't read a file adb put there,
 owner, below; or copy it there with a file manager on the emulator, or share one):
 
 ```bash
-adb push holiday.jpg /sdcard/Android/media/com.luncher.launcher.debug/
+adb push holiday.jpg /sdcard/Android/media/io.github.user65k.spotlightluncher.debug/
 ```
 
 From Android 16 on, the media store can make Luncher the owner of what adb put there:
 
 ```bash
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
-  -d file:///sdcard/Android/media/com.luncher.launcher.debug/holiday.jpg
+  -d file:///sdcard/Android/media/io.github.user65k.spotlightluncher.debug/holiday.jpg
 adb shell "content update --uri content://media/external/file \
-  --bind owner_package_name:s:com.luncher.launcher.debug \
-  --where \"_data LIKE '%/Android/media/com.luncher.launcher.debug/%'\""
+  --bind owner_package_name:s:io.github.user65k.spotlightluncher.debug \
+  --where \"_data LIKE '%/Android/media/io.github.user65k.spotlightluncher.debug/%'\""
 ```
 
 To try a share, install the instrumented tests' APK too (`./gradlew installDebug
@@ -852,8 +852,8 @@ comes ([`INSTRUMENTED-TESTS.md`](../../docs/INSTRUMENTED-TESTS.md#pictures-from-
 
 ```bash
 adb shell am start -a android.intent.action.SEND -t image/jpeg --grant-read-uri-permission -f 0x10000000 \
-  --eu android.intent.extra.STREAM content://com.luncher.launcher.debug.test.samples/progressive.jpg \
-  -n com.luncher.launcher.debug/com.luncher.launcher.settings.SharePictureActivity
+  --eu android.intent.extra.STREAM content://io.github.user65k.spotlightluncher.debug.test.samples/progressive.jpg \
+  -n io.github.user65k.spotlightluncher.debug/com.luncher.launcher.settings.SharePictureActivity
 # a picture that never comes (Cancel; or "can't read it" after 15 s): …debug.test.stalled/silent/cloud.jpg
 # a folder, as a file manager shares one ("Nothing to add"): -t '*/*', …debug.test.samples/Holidays
 # nothing shared ("Nothing to add"): the same without --eu
@@ -864,9 +864,9 @@ adb shell am start -a android.intent.action.SEND -t image/jpeg --grant-read-uri-
 the same samples, readable only through that access:
 
 ```bash
-adb shell am start -n com.luncher.launcher.debug.test/com.luncher.launcher.testing.ShareSender \
-  --esa com.luncher.launcher.testing.PICTURES content://com.luncher.launcher.debug.test.granted/progressive.jpg,content://com.luncher.launcher.debug.test.granted/baseline.jpg \
-  --ecn com.luncher.launcher.testing.TARGET com.luncher.launcher.debug/com.luncher.launcher.settings.SharePictureActivity
+adb shell am start -n io.github.user65k.spotlightluncher.debug.test/com.luncher.launcher.testing.ShareSender \
+  --esa com.luncher.launcher.testing.PICTURES content://io.github.user65k.spotlightluncher.debug.test.granted/progressive.jpg,content://io.github.user65k.spotlightluncher.debug.test.granted/baseline.jpg \
+  --ecn com.luncher.launcher.testing.TARGET io.github.user65k.spotlightluncher.debug/com.luncher.launcher.settings.SharePictureActivity
 ```
 
 ### What keeps the picture library light

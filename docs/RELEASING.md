@@ -52,7 +52,8 @@ grow a little with each file, and ~2.5 KB each for v2 and v3. The other ~6 KB is
 `apksigner` starts and ends its signing block, which holds v2 and v3, on a multiple of 4096 bytes.
 
 The workflow reads it from two repository secrets (Settings → Secrets and variables → Actions →
-New repository secret):
+New repository secret). Use **Repository secrets**, not Environment secrets: the signing job does
+not select a GitHub Environment. A fork needs its own key and secrets; upstream's are not copied:
 
 | Secret | Value |
 |---|---|
@@ -91,7 +92,7 @@ dependencies, and it has no token that can change the repository.
    refused on any other commit: F-Droid builds the commit the tag names. Before tagging, the run
    also fails if F-Droid couldn't publish the signed APK ([F-Droid](#f-droid)).
 3. **What it makes:** the tag `v1.2.3` on the commit it built, unless it's there already, and,
-   right after, the published release "Luncher v1.2.3" with `luncher-v1.2.3.apk` and
+   right after, the published release "SpotlightLuncher v1.2.3" with `luncher-v1.2.3.apk` and
    `luncher-v1.2.3.apk.sha256`. It's published at once, not left as a draft: F-Droid builds a new
    tag on its own and downloads the release's APK, which it can't while the release is a draft
    ([F-Droid](#f-droid)).
@@ -109,12 +110,16 @@ raises the version, and are the release's page on GitHub as they are: the workfl
 to them. They are Markdown, for the people reading the Releases page: a "What's new" section,
 and "Fixes" when there are any. Their images go in the same folder, linked by their full address
 at the release's tag, e.g.
-`https://github.com/CVasilakis/luncher/raw/v1.2.3/.github/release-notes/v1.2.3/shot.png`: a
+`https://github.com/User65k/SpotlightLuncher/raw/v1.2.3/.github/release-notes/v1.2.3/shot.png`: a
 release's page doesn't resolve a relative path. The store listing's changelog,
 `changelogs/<versionCode>.txt`, is a separate, shorter text in plain words, at most 500
 characters ([`fastlane/`](../fastlane/README.md)).
 
 ## F-Droid
+
+The fork's workflow checks reproducibility using F-Droid's tools; it does not submit or publish
+SpotlightLuncher to F-Droid. Upstream's listing is for Luncher, not this application ID. Publishing
+the fork there would need a separate submission and build recipe.
 
 F-Droid builds every app it publishes from source. It can publish a release's own APK, signed
 with the release key, instead of its build signed with F-Droid's key, so that an install from
