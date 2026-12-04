@@ -72,6 +72,22 @@ class TileGrid(
 
     override fun slot(index: Int): Int = slot(index, tileCount)
 
+    /** A horizontal edge of a row, falling back to the last row when the requested one is absent. */
+    fun edge(row: Int, direction: Direction): Int? {
+        require(row >= 0)
+        require(direction == Direction.LEFT || direction == Direction.RIGHT)
+        if (tileCount == 0) return null
+        val actual = row.coerceAtMost(rows - 1)
+        val first = rowStart(actual, tileCount)
+        return if (direction == Direction.LEFT) first else first + rowLength(actual, tileCount) - 1
+    }
+
+    /** Horizontal focus may leave a row; moving an app still uses [indexToward] and wraps. */
+    fun atEdge(index: Int, direction: Direction): Boolean = when (direction) {
+        Direction.LEFT, Direction.RIGHT -> index == edge(row(index), direction)
+        else -> false
+    }
+
     // Rows and slots of a grid of [count] tiles.
 
     private fun rows(count: Int): Int = (count + columns - 1) / columns

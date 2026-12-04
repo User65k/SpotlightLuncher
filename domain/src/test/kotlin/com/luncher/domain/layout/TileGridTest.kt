@@ -11,6 +11,28 @@ class TileGridTest {
     private fun grid(tiles: Int, width: Int = 1000) = TileGrid(tiles, columns = 5, width = width, gap = 25)
 
     @Test
+    fun `row edges respect short rows and fall back when a row is missing`() {
+        for (shortFirst in listOf(false, true)) for (alignment in HorizontalAlignment.entries) {
+            for (count in listOf(0, 1, 3, 5, 7, 12)) {
+                val grid = TileGrid(count, columns = 5, width = 1000, gap = 25,
+                    rowAlignment = alignment, shortRowFirst = shortFirst)
+                val rows = (0 until count).groupBy(grid::row).values.toList()
+                for (row in 0..3) {
+                    val expected = rows.getOrNull(row.coerceAtMost(rows.lastIndex))
+                    assertEquals(expected?.first(), grid.edge(row, Direction.LEFT))
+                    assertEquals(expected?.last(), grid.edge(row, Direction.RIGHT))
+                }
+                for (row in rows) for (index in row) {
+                    assertEquals(index == row.first(), grid.atEdge(index, Direction.LEFT))
+                    assertEquals(index == row.last(), grid.atEdge(index, Direction.RIGHT))
+                    assertEquals(false, grid.atEdge(index, Direction.UP))
+                    assertEquals(false, grid.atEdge(index, Direction.DOWN))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `tiles share the width and have the banner's shape`() {
         val grid = grid(tiles = 5)
 

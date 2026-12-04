@@ -115,10 +115,10 @@ class HomeAppearanceTest {
         assertSame(activity.findViewById<View>(R.id.home_settings), tiles[1].focusSearch(View.FOCUS_UP))   // Android's
     }
 
-    // The full bottom row's last tile ends a pixel left of the settings entry, and the short row
-    // centered above it starts and ends between columns: Left and Right stay in the row.
+    // The full bottom row ends near the settings entry, and the centered short row ends between
+    // columns: both rows' horizontal ends still return to favorites, not another tile or the bar.
     @Test
-    fun `centered with a full bottom row, Left and Right stay in the row`() {
+    fun `centered with a full bottom row, Left and Right return to favorites at each row's ends`() {
         appearance.appearance = Appearance(
             TileGeometry(
                 verticalAlignment = VerticalAlignment.CENTER,
@@ -126,13 +126,18 @@ class HomeAppearanceTest {
                 fullBottomRow = true,
             ),
         )
-        val tiles = start().get().tiles()   // two centered, then five
+        val activity = start().get()
+        val tiles = activity.tiles()   // two centered, then five
+        val appsEntry = activity.findViewById<View>(R.id.home_apps_entry)
 
-        assertSame(tiles[6], tiles[6].focusSearch(View.FOCUS_RIGHT))   // not the settings entry
-        assertSame(tiles[2], tiles[2].focusSearch(View.FOCUS_LEFT))
-        assertSame(tiles[1], tiles[1].focusSearch(View.FOCUS_RIGHT))   // not down to the full row
-        assertSame(tiles[0], tiles[0].focusSearch(View.FOCUS_LEFT))
         assertSame(tiles[1], tiles[0].focusSearch(View.FOCUS_RIGHT))
+        assertSame(appsEntry, tiles[6].focusSearch(View.FOCUS_RIGHT))   // not the settings entry
+        activity.openGridForTest()
+        assertSame(appsEntry, tiles[2].focusSearch(View.FOCUS_LEFT))
+        activity.openGridForTest()
+        assertSame(appsEntry, tiles[1].focusSearch(View.FOCUS_RIGHT))   // not down to the full row
+        activity.openGridForTest()
+        assertSame(appsEntry, tiles[0].focusSearch(View.FOCUS_LEFT))
     }
 
     // The clock on the right puts the settings entry at the left, above the first tile.
@@ -363,7 +368,8 @@ class HomeAppearanceTest {
             assertTrue(paints.showsNames)
             assertTrue("${paints.nameHeight} px for a name", paints.nameHeight > 0)
             assertEquals("$names", rowsApart + paints.nameHeight, tiles[5].top - tiles[0].top)
-            assertSame(tiles[0], tiles[0].focusSearch(View.FOCUS_LEFT))   // the moves the same
+            assertSame(activity.findViewById<View>(R.id.home_apps_entry), tiles[0].focusSearch(View.FOCUS_LEFT))
+            activity.openGridForTest()
             assertSame(tiles[5], tiles[0].focusSearch(View.FOCUS_DOWN))
         }
     }

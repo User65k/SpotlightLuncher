@@ -219,22 +219,29 @@ class HomeActivityTest {
     }
 
     // Android's own search would go on to the settings entry, which on a 1080p TV ends a pixel
-    // right of the last app, or from the short row's end up to the first row.
+    // right of the last app, or from the short row's end up to the first row. Both ends return
+    // to the favorites page instead, whose Apps entry takes focus when no favorites are saved.
     @Test
-    fun dpadRight_atTheEndOfARow_keepsTheFocusThere() {
+    fun dpadRight_atEachRowEnd_returnsToTheAppsEntry() {
         launchWith(*appNames(7)).use {
             waitUntilTile("App01", hasFocus())
             repeat(4) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
             waitUntilTile("App05", hasFocus())
 
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
-            waitUntilTile("App05", hasFocus())
+            waitUntil(withId(R.id.home_apps_entry), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(withId(R.id.home_apps), withEffectiveVisibility(Visibility.INVISIBLE))
             waitUntil(withId(R.id.home_settings), not(hasFocus()))
 
+            waitForFocus(HomeActivity::class.java)
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitUntilTile("App05", allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(withId(R.id.home_favorites), withEffectiveVisibility(Visibility.INVISIBLE))
             press(KeyEvent.KEYCODE_DPAD_DOWN)
             waitUntilTile("App07", hasFocus())
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
-            waitUntilTile("App07", hasFocus())
+            waitUntil(withId(R.id.home_apps_entry), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(withId(R.id.home_apps), withEffectiveVisibility(Visibility.INVISIBLE))
         }
     }
 

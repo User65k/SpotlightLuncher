@@ -90,15 +90,18 @@ editing restores both logical lines so an app can move back to the first.
 
 Each populated line has a non-focusable All Apps indicator against the screen's left edge:
 `FavoriteAppsIndicator` draws a 22 dp dark translucent pill with rounded right corners, a thin
-light contour and the `home_apps` grid icon. Both pills sit at x = 0 while either line's first
-card is focused; otherwise they slide to −12 dp without fading. They stay at the edge as the
-favorites scroll horizontally, follow their lines vertically, and are hidden while moving an
-app. The empty page's Apps entry uses the same icon above its label.
+light contour and the `home_apps` grid icon, all at 80% opacity. Only the focused line's pill
+is shown: it sits at x = 0 while that line's first card is focused and slides to −12 dp at
+later cards, without fading. It hides immediately when focus leaves the line. The pill stays
+at the edge as the favorites scroll horizontally, follows its line vertically, and is hidden
+while moving an app. The empty page's Apps entry uses the same icon above its label.
 
 `HomeBody` keeps `home_apps`, the full app grid, on a separate sliding page. An inactive page is
 invisible and excluded from focus and accessibility search. Left or Right at a favorite line's
-respective edge opens the grid; Back returns to the departed favorite or its nearest remaining
-neighbor. With no favorites, `home_apps_entry` opens the grid and stays reachable even with no
+respective edge opens the grid at the opposite edge of the corresponding grid row (the second
+favorites line uses grid row two, or row one if there is no second row). Back or Left/Right
+outward at any grid row's edge returns to the departed favorite or its nearest remaining
+neighbor. An edge return slides in the direction pressed; Back reverses the entry slide. With no favorites, `home_apps_entry` opens the grid and stays reachable even with no
 shown apps. Home ends editing and returns to favorites. Featured and published-content rows stay
 on the favorites page; the top bar is shared by both pages. Each slide updates the tile origins
 so frosted backdrops and menu placement follow their actual positions. Entering the grid cancels

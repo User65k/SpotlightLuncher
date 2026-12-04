@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -31,6 +32,9 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.luncher.domain.appearance.Appearance
 import com.luncher.domain.appearance.FakeAppearanceSettings
+import com.luncher.domain.appearance.HorizontalAlignment
+import com.luncher.domain.appearance.TileGeometry
+import com.luncher.domain.appearance.VerticalAlignment
 import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeAppCustomizations
@@ -59,6 +63,7 @@ import org.hamcrest.TypeSafeMatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +97,7 @@ class HomeFavoritesTest {
         names: List<String> = listOf("games", "movies", "music"),
         first: List<String> = emptyList(),
         second: List<String> = emptyList(),
+        appearance: Appearance = Appearance(),
     ): ActivityScenario<HomeActivity> {
         // Fresh on each launch, including RetryWhenCovered's second run.
         arrangements = FakeAppArrangements(AppArrangement.NONE.copy(
@@ -103,7 +109,7 @@ class HomeFavoritesTest {
             override val appArrangements = arrangements
             override val appCustomizations = FakeAppCustomizations()
             override val appInfoScreen = FakeAppInfoScreen()
-            override val appearanceSettings = FakeAppearanceSettings(Appearance())
+            override val appearanceSettings = FakeAppearanceSettings(appearance)
             override val appImages = FakeAppImages { _, _, width, height -> plainImage(width, height) }
             override val appBanners = FakeAppImages { _, _, width, height -> plainImage(width, height) }
             override val wallpaper = Wallpaper(
@@ -166,20 +172,58 @@ class HomeFavoritesTest {
         }
     }
 
+    private fun tileRows(tiles: ViewGroup): List<List<String>> =
+        (0 until tiles.childCount).map { tiles.getChildAt(it) }.groupBy { it.top }.toSortedMap().values.map { row ->
+            row.sortedBy { it.left }.map { it.contentDescription.toString() }
+        }
+
     /** Observe actual child positions after a key, not the move controller's internal state. */
-    private fun waitForLines(first: List<String>, second: List<String> = emptyList()) {
-        waitUntil(withId(R.id.home_favorites), object : TypeSafeMatcher<View>() {
-            override fun describeTo(description: Description) { description.appendText("favorites lines $first / $second") }
-            override fun matchesSafely(view: View): Boolean {
-                val tiles = view as ViewGroup
-                if (tiles.isLayoutRequested) return false
-                val children = (0 until tiles.childCount).map { tiles.getChildAt(it) }
-                val lines = children.groupBy { it.top }.toSortedMap().values.map { line ->
-                    line.sortedBy { it.left }.map { it.contentDescription.toString() }
-                }
-                return lines == listOf(first, second).filter { it.isNotEmpty() }
-            }
+    private fun waitForRows(page: Int, expected: List<List<String>>) {
+        waitUntil(withId(page), object : TypeSafeMatcher<View>() {
+            override fun describeTo(description: Description) { description.appendText("tile rows $expected") }
+            override fun matchesSafely(view: View): Boolean = !view.isLayoutRequested && tileRows(view as ViewGroup) == expected
         })
+    }
+
+    private fun waitForLines(first: List<String>, second: List<String> = emptyList()) =
+        waitForRows(R.id.home_favorites, listOf(first, second).filter { it.isNotEmpty() })
+
+    /** Read the laid-out grid, so edge expectations don't depend on the emulator's column count. */
+    private fun ActivityScenario<HomeActivity>.gridRows(): List<List<String>> {
+        var rows = emptyList<List<String>>()
+        onActivity { rows = tileRows(it.findViewById(R.id.home_apps)) }
+        assertTrue("The fixture needs more than one grid row: $rows", rows.size > 1)
+        return rows
+    }
+
+    /** Keep the first returning frame: an Espresso look after the key can miss the whole slide. */
+    private fun ActivityScenario<HomeActivity>.pressToFavorites(keyCode: Int, label: String) {
+        lateinit var favorites: View
+        var firstOffset: Float? = null
+        val frame = ViewTreeObserver.OnPreDrawListener {
+            if (firstOffset == null && favorites.isShown && favorites.hasFocus() && favorites.translationX != 0f) {
+                firstOffset = favorites.translationX
+            }
+            true
+        }
+        onActivity {
+            favorites = it.findViewById(R.id.home_favorites)
+            favorites.viewTreeObserver.addOnPreDrawListener(frame)
+        }
+        try {
+            press(keyCode)
+            waitForFavoritesPage(label)
+            waitUntil(withId(R.id.home_favorites), object : TypeSafeMatcher<View>() {
+                override fun describeTo(description: Description) {
+                    description.appendText("favorites sliding in from the ${if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) "left" else "right"}; first offset: $firstOffset")
+                }
+                override fun matchesSafely(view: View): Boolean = firstOffset?.let {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) it < 0f else it > 0f
+                } == true
+            })
+        } finally {
+            onActivity { favorites.viewTreeObserver.removeOnPreDrawListener(frame) }
+        }
     }
 
     /** The empty drop target is drawn, not a child: sample its right stroke below the first line. */
@@ -263,26 +307,203 @@ class HomeFavoritesTest {
     }
 
     @Test
-    fun eitherEdgeOfTheSecondLine_opensTheGrid_andBackRestoresItsDepartedTile() {
-        launchWith(
-            names = listOf("games", "movies", "music", "news", "sports"),
-            first = listOf("games", "movies", "music"), second = listOf("news", "sports"),
-        ).use { scenario ->
+    fun eitherEdgeOfTheSecondLine_withNoSecondGridRow_fallsBackToTheTopRow_andBackRestoresItsDepartedTile() {
+        launchWith(first = listOf("games"), second = listOf("movies", "music")).use { scenario ->
             waitForFavoritesPage("Games")
             press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitForFavorite("News")
+            waitForFavorite("Movies")
             press(KeyEvent.KEYCODE_DPAD_LEFT)
-            waitForGrid("Sports")
+            waitForGrid("Music")
             pressBackUnconditionally()
-            waitForFavoritesPage("News")
+            waitForFavoritesPage("Movies")
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
-            waitForFavorite("Sports")
+            waitForFavorite("Music")
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
             waitForGrid("Games")
             pressBackUnconditionally()
-            waitForFavoritesPage("Sports")
+            waitForFavoritesPage("Music")
 
-            scenario.assertSaved(listOf("games", "movies", "music"), listOf("news", "sports"))
+            scenario.assertSaved(listOf("games"), listOf("movies", "music"))
+        }
+    }
+
+    @Test
+    fun eitherEdgeOfTheFirstLine_entersTheCorrespondingTopGridRowEdge_andBackRestoresItsDepartedTile() {
+        val names = (1..12).map { "app%02d".format(it) }
+        val first = listOf("app03", "app09")
+        launchWith(names = names, first = first).use { scenario ->
+            waitForFavoritesPage("App03")
+            val top = scenario.gridRows().first()
+
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForGrid(top.last())
+            pressBackUnconditionally()
+            waitForFavoritesPage("App03")
+
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForFavorite("App09")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForGrid(top.first())
+            pressBackUnconditionally()
+            waitForFavoritesPage("App09")
+            scenario.assertSaved(first)
+        }
+    }
+
+    @Test
+    fun eitherEdgeOfTheSecondLine_entersThePartialSecondGridRow_andRestoresItsDepartedTile() {
+        val names = (1..7).map { "app%02d".format(it) }
+        val first = listOf("app01", "app02")
+        val second = listOf("app03", "app04")
+        launchWith(names = names, first = first, second = second, appearance = rowGrid).use { scenario ->
+            waitForFavoritesPage("App01")
+            val rows = scenario.gridRows()
+            assertEquals("The fixture needs two grid rows", 2, rows.size)
+            assertTrue("The second grid row must be partial: $rows", rows[1].size < rows[0].size)
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForFavorite("App03")
+
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForGrid(rows[1].last())
+            scenario.pressToFavorites(KeyEvent.KEYCODE_DPAD_RIGHT, "App03")
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForGrid(rows[1].last())
+            pressBackUnconditionally()
+            waitForFavoritesPage("App03")
+
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForFavorite("App04")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForGrid(rows[1].first())
+            scenario.pressToFavorites(KeyEvent.KEYCODE_DPAD_LEFT, "App04")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForGrid(rows[1].first())
+            pressBackUnconditionally()
+            waitForFavoritesPage("App04")
+            scenario.assertSaved(first, second)
+        }
+    }
+
+    @Test
+    fun loneSecondFavoritesLine_stillEntersTheSecondGridRow_atEitherEdge() {
+        val names = (1..12).map { "app%02d".format(it) }
+        val second = listOf("app03", "app09")
+        launchWith(names = names, second = second, appearance = rowGrid).use { scenario ->
+            waitForFavoritesPage("App03")
+            waitForLines(emptyList(), listOf("App03", "App09"))
+            val row = scenario.gridRows()[1]
+
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForGrid(row.last())
+            pressBackUnconditionally()
+            waitForFavoritesPage("App03")
+
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForFavorite("App09")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForGrid(row.first())
+            pressBackUnconditionally()
+            waitForFavoritesPage("App09")
+            scenario.assertSaved(emptyList(), second)
+        }
+    }
+
+    @Test
+    fun leftAtEveryGridRowStart_returnsToTheDepartedFavorite_fromTheLeft_withoutWrapping() {
+        returnFromEveryGridRow(KeyEvent.KEYCODE_DPAD_LEFT)
+    }
+
+    @Test
+    fun rightAtEveryGridRowEnd_returnsToTheDepartedFavorite_fromTheRight_withoutWrapping() {
+        returnFromEveryGridRow(KeyEvent.KEYCODE_DPAD_RIGHT)
+    }
+
+    private fun returnFromEveryGridRow(keyCode: Int) {
+        val names = (1..12).map { "app%02d".format(it) }
+        val first = listOf("app01", "app02")
+        val second = listOf("app11", "app12")
+        val left = keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+        val departed = if (left) "App11" else "App12"
+        launchWith(names = names, first = first, second = second, appearance = rowGrid).use { scenario ->
+            waitForFavoritesPage("App01")
+            val rows = scenario.gridRows()
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForFavorite("App11")
+            if (!left) {
+                press(KeyEvent.KEYCODE_DPAD_RIGHT)
+                waitForFavorite("App12")
+            }
+            for (rowIndex in rows.indices) {
+                // Enter and leave in the same direction: the return must not reuse the entry side.
+                press(keyCode)
+                waitForGrid(if (left) rows[1].last() else rows[1].first())
+                if (left) {
+                    for (label in rows[1].asReversed().drop(1)) {
+                        press(KeyEvent.KEYCODE_DPAD_LEFT)
+                        waitForGrid(label)
+                    }
+                }
+                // Use the left column for vertical keys, even when the second row is short.
+                press(KeyEvent.KEYCODE_DPAD_UP)
+                waitForGrid(rows[0].first())
+                for (index in 1..rowIndex) {
+                    press(KeyEvent.KEYCODE_DPAD_DOWN)
+                    waitForGrid(rows[index].first())
+                }
+                if (!left) {
+                    for (label in rows[rowIndex].drop(1)) {
+                        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+                        waitForGrid(label)
+                    }
+                }
+                scenario.pressToFavorites(keyCode, departed)
+                scenario.assertSaved(first, second)
+            }
+        }
+    }
+
+    @Test
+    fun movingAGridApp_rightAndLeftCrossRowEdges_withoutReturningToFavorites() {
+        val names = (1..12).map { "app%02d".format(it) }
+        launchWith(names = names, first = listOf("app12"), appearance = rowGrid).use { scenario ->
+            waitForFavoritesPage("App12")
+            val rows = scenario.gridRows()
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForGrid(rows[0].first())
+            for (label in rows[0].drop(1)) {
+                press(KeyEvent.KEYCODE_DPAD_RIGHT)
+                waitForGrid(label)
+            }
+            val held = rows[0].last()
+            val crossed = rows.map { it.toMutableList() }
+            crossed[0][rows[0].lastIndex] = rows[1].first()
+            crossed[1][0] = held
+            chooseInMenu(R.string.home_menu_move)
+            waitUntil(withId(R.id.home_move_title), isDisplayed())
+            waitForGrid(held)
+
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForRows(R.id.home_apps, crossed)
+            waitForGrid(held)
+            waitUntil(withId(R.id.home_move_title), isDisplayed())
+            scenario.assertSaved(listOf("app12"))
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForRows(R.id.home_apps, rows)
+            waitForGrid(held)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForRows(R.id.home_apps, crossed)
+            waitForGrid(held)
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            waitUntil(withId(R.id.home_move_title), withEffectiveVisibility(Visibility.GONE))
+            waitForGrid(held)
+            scenario.onActivity {
+                assertEquals(AppArrangement.NONE.copy(
+                    order = crossed.flatten().map { app(it.lowercase()).launchable },
+                    favorites = listOf(app("app12").launchable),
+                ), arrangements.read())
+            }
+            pressBackUnconditionally()
+            waitForFavoritesPage("App12")
         }
     }
 
@@ -395,5 +616,10 @@ class HomeFavoritesTest {
 
     private companion object {
         const val TIMEOUT_MS = 10_000L
+        val rowGrid = Appearance(TileGeometry(
+            verticalAlignment = VerticalAlignment.TOP,
+            horizontalAlignment = HorizontalAlignment.LEFT,
+            fullBottomRow = false,
+        ))
     }
 }

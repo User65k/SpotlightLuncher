@@ -459,20 +459,24 @@ class HomeActivityTest {
         assertTrue(activity.settingsEntry().focusSearch(View.FOCUS_DOWN) in activity.tiles())
     }
 
-    // Android's own search goes to the nearest view that way anywhere: past the end of a row, to a
-    // tile in another row, or to the settings entry, which on a 1080p TV ends a pixel further right
-    // than the last tile, as the tiles' width rounds down.
+    // Android's own search can cross rows or reach the settings entry. Each row's horizontal
+    // ends return to favorites instead; without favorites, that page's Apps entry takes focus.
     @Test
-    fun `Left and Right stay in the row, and do nothing at its ends`() {
+    fun `Left and Right stay in the row, and return to favorites at its ends`() {
         installedApps.apps = (1..7).map { app("app%02d".format(it)) }   // five, then two
-        val tiles = start().get().tiles()
+        val activity = start().get()
+        val tiles = activity.tiles()
+        val appsEntry = activity.findViewById<View>(R.id.home_apps_entry)
 
         assertSame(tiles[1], tiles[0].focusSearch(View.FOCUS_RIGHT))
         assertSame(tiles[3], tiles[4].focusSearch(View.FOCUS_LEFT))
-        assertSame(tiles[4], tiles[4].focusSearch(View.FOCUS_RIGHT))   // not the settings entry
-        assertSame(tiles[6], tiles[6].focusSearch(View.FOCUS_RIGHT))   // not up to the first row
-        assertSame(tiles[5], tiles[5].focusSearch(View.FOCUS_LEFT))
-        assertSame(tiles[0], tiles[0].focusSearch(View.FOCUS_LEFT))
+        assertSame(appsEntry, tiles[4].focusSearch(View.FOCUS_RIGHT))   // not the settings entry
+        activity.openGridForTest()
+        assertSame(appsEntry, tiles[6].focusSearch(View.FOCUS_RIGHT))   // not up to the first row
+        activity.openGridForTest()
+        assertSame(appsEntry, tiles[5].focusSearch(View.FOCUS_LEFT))
+        activity.openGridForTest()
+        assertSame(appsEntry, tiles[0].focusSearch(View.FOCUS_LEFT))
     }
 
     // A TV switched from 1080p to 720p (HDMI), or a new language, recreates the activity.

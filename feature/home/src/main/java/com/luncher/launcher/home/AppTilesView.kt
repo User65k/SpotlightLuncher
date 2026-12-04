@@ -14,6 +14,7 @@ import com.luncher.domain.appearance.TileStyle
 import com.luncher.domain.layout.Direction
 import com.luncher.domain.layout.TileFocus
 import com.luncher.domain.layout.TileFavorites
+import com.luncher.domain.layout.TileGrid
 import com.luncher.domain.layout.TileLayout
 import com.luncher.domain.layout.TileLayouts
 import com.luncher.domain.layout.TileMoves
@@ -49,7 +50,7 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
     /** A ready slideshow above the grid; null leaves Up to the top bar. */
     var aboveGrid: ((View) -> View?)? = null
 
-    /** Horizontal edges of a favorites line can open the app grid; never while holding a tile. */
+    /** Horizontal row edges can switch pages; never while holding a tile. */
     var sideExit: ((View, Int) -> View?)? = null
 
     private var firstFavorites = -1
@@ -199,6 +200,19 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
             (height - paddingTop - paddingBottom).coerceAtLeast(0), editingFavorites)
     }
 
+    /** The layout's logical row, even when an empty favorites line is compacted. */
+    fun rowOf(tile: View?): Int {
+        val index = indexOfChild(tile)
+        return if (index < 0) 0 else (tileLayout as? TileMoves)?.row(index) ?: 0
+    }
+
+    /** A grid row's outer tile, or the nearest existing row when it is absent. */
+    fun edgeOfRow(row: Int, direction: Int): View? {
+        val grid = tileLayout as? TileGrid ?: return null
+        val arrow = if (direction == FOCUS_LEFT) Direction.LEFT else Direction.RIGHT
+        return grid.edge(row, arrow)?.let { getChildAt(it) }
+    }
+
     /** Moves the tile at [from] to [to], the others shifting to make room. Focus stays on it. */
     fun moveTile(from: Int, to: Int) {
         if (from == to) return
@@ -312,14 +326,15 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
         if (arrow != null && index >= 0 && !current && firstFavorites >= 0) return focused
         if (arrow != null && index >= 0 && current) {
             val favorites = tileLayout as? TileFavorites
-            if (favorites?.atEdge(index, arrow) == true &&
-                (arrow == Direction.LEFT || arrow == Direction.RIGHT) && (focused as? AppTileView)?.held != true
+            val atEdge = favorites?.atEdge(index, arrow) ?: (tileLayout as? TileGrid)?.atEdge(index, arrow) == true
+            if (atEdge && (arrow == Direction.LEFT || arrow == Direction.RIGHT) &&
+                (focused as? AppTileView)?.held != true
             ) {
                 sideExit?.invoke(focused, direction)?.let { next ->
                     tileFocus.forget()
                     return next
                 }
-                return focused
+                if (favorites != null) return focused
             }
             // The focused tile itself where the focus stays, which moves nothing.
             tileFocus.toward(index, arrow)?.let {
@@ -357,10 +372,10 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
             }
         }
         super.dispatchDraw(canvas)
-        if (!editingFavorites && favorites != null) {
-            // Cancel only horizontal scroll: each pill stays on the screen edge at its row's height.
-            if (favorites.firstCount > 0) appsIndicator?.draw(canvas, scrollX, paddingTop + favorites.top(0))
-            if (favorites.secondCount > 0) appsIndicator?.draw(canvas, scrollX, paddingTop + favorites.top(favorites.firstCount))
+        val focusedIndex = indexOfChild(focusedChild)
+        if (!editingFavorites && favorites != null && focusedIndex >= 0) {
+            // Cancel only horizontal scroll: the pill stays on the screen edge at the focused row's height.
+            appsIndicator?.draw(canvas, scrollX, paddingTop + favorites.top(focusedIndex))
         }
     }
 

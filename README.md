@@ -76,7 +76,9 @@ reorders the line and **Up/Down** moves the app between the two lines. **OK** or
 arrangement. An empty second line is hidden except while moving. Long lines scroll horizontally.
 
 At the leftmost favorite of either line, press **Left** to slide in the grid; **Right** at the
-rightmost favorite also opens it. **Back** returns to the favorite you left, and **Home** returns
+rightmost favorite also opens it. The grid focuses the matching row's opposite edge (or its top
+row if there is no second row). **Back**, or **Left/Right** past a grid row's edge, returns to the
+favorite you left, and **Home** returns
 to the favorites page. Favorites and the grid keep separate orders. Removing a favorite does not
 hide or uninstall its app.
 

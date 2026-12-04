@@ -48,7 +48,7 @@ class HomeFavoritesBodyTest {
     private lateinit var header: FeaturedContentView
     private lateinit var rows: LinearLayout
     private lateinit var graph: TestHomeGraph
-    private val installed = listOf("a", "b", "c", "d").map { app(it) }
+    private val installed = (1..12).map { app("app%02d".format(it)) }
     private val apps = homeApps(installed, "launcher", AppArrangement.NONE, emptyMap(), Locale.US).shown
     private val images = FakeAppImages<Bitmap> { _, _, width, height -> Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }
 
@@ -85,9 +85,9 @@ class HomeFavoritesBodyTest {
         body.layout(0, 0, width, height)
     }
 
-    private fun addFavorites(count: Int = 3) {
+    private fun addFavorites(count: Int = 3, firstCount: Int = count) {
         for (app in apps.take(count)) favorites.addView(AppTileView(controller.get(), app, images, graph.preparedTileImages, favorites.paints))
-        favorites.favoriteRows = count to 0
+        favorites.favoriteRows = firstCount to (count - firstCount)
         body.favoritesChanged()
         layoutBody()
     }
@@ -155,6 +155,64 @@ class HomeFavoritesBodyTest {
             finishSlide()
             assertFalse(body.gridOpen)
             assertEquals(View.INVISIBLE, grid.visibility)
+            assertEquals(0f, favorites.translationX)
+        }
+    }
+
+    @Test
+    fun `entry follows the logical favorites row and the opposite grid edge`() {
+        addFavorites(4, firstCount = 2)
+        for (shortFirst in listOf(false, true)) {
+            grid.tileGeometry = topLeftTiles.copy(fullBottomRow = shortFirst)
+            layoutBody()
+            val gridRows = (0 until grid.childCount).map { grid.getChildAt(it) }.groupBy { it.top }.toSortedMap().values.toList()
+            for (row in 0..1) for (direction in listOf(View.FOCUS_LEFT, View.FOCUS_RIGHT)) {
+                val departed = favorites.getChildAt(row * 2 + if (direction == View.FOCUS_LEFT) 0 else 1)
+                departed.requestFocusFromTouch()
+                val expected = if (direction == View.FOCUS_LEFT) gridRows[row].last() else gridRows[row].first()
+                assertSame(expected, favorites.focusSearch(departed, direction))
+                assertTrue(expected.isFocused)
+                finishSlide()
+                assertSame(departed, body.closeGrid())
+                finishSlide()
+            }
+        }
+    }
+
+    @Test
+    fun `a lone logical second line enters row two or falls back to the only grid row`() {
+        addFavorites(2, firstCount = 0)
+        for (singleRow in listOf(false, true)) {
+            if (singleRow) grid.removeViews(3, grid.childCount - 3)
+            layoutBody()
+            val gridRows = (0 until grid.childCount).map { grid.getChildAt(it) }.groupBy { it.top }.toSortedMap().values.toList()
+            val row = gridRows[minOf(1, gridRows.lastIndex)]
+            for (direction in listOf(View.FOCUS_LEFT, View.FOCUS_RIGHT)) {
+                val departed = favorites.getChildAt(if (direction == View.FOCUS_LEFT) 0 else 1)
+                assertSame(if (direction == View.FOCUS_LEFT) row.last() else row.first(), body.openGrid(departed, direction))
+                finishSlide()
+                body.closeGrid()
+                finishSlide()
+            }
+        }
+    }
+
+    @Test
+    fun `both grid edges return to the departed favorite from the direction pressed`() {
+        addFavorites()
+        val departed = favorites.getChildAt(1)
+        val gridRows = (0 until grid.childCount).map { grid.getChildAt(it) }.groupBy { it.top }.values
+        for (row in gridRows) for (direction in listOf(View.FOCUS_LEFT, View.FOCUS_RIGHT)) {
+            body.openGrid(departed, direction)
+            finishSlide()
+            val edge = if (direction == View.FOCUS_LEFT) row.first() else row.last()
+            edge.requestFocusFromTouch()
+            assertSame(departed, grid.focusSearch(edge, direction))
+            assertFalse(body.gridOpen)
+            assertTrue(departed.isFocused)
+            assertEquals((if (direction == View.FOCUS_LEFT) -body.width else body.width).toFloat(), favorites.translationX)
+            assertEquals(0f, grid.translationX)
+            finishSlide()
             assertEquals(0f, favorites.translationX)
         }
     }

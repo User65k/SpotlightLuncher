@@ -122,16 +122,16 @@ class AppFavoritesViewTest {
 
     @Test
     fun `populated lines draw tile high dark pills with a light contour and grid icon without taking focus`() {
-        assertTrue(tiles.getChildAt(0).requestFocusFromTouch())
-        advance()
-        drawn { bitmap ->
-            for (index in listOf(0, 2)) {
+        for (index in listOf(0, 2)) {
+            assertTrue(tiles.getChildAt(index).requestFocusFromTouch())
+            advance()
+            drawn { bitmap ->
                 val tile = tiles.getChildAt(index)
                 val y = edgeY(tile)
                 val fill = bitmap.getPixel(dp(2), y)
                 assertPillWidth(bitmap, tile, 22)
                 assertTrue(Color.alpha(bitmap.getPixel(0, y)) > 0)
-                assertTrue(Color.alpha(fill) in 1..254)
+                assertEquals("translucent fill at 80% opacity", 143, Color.alpha(fill))
                 assertTrue(Color.red(fill) < 128 && Color.green(fill) < 128 && Color.blue(fill) < 128)
                 val contour = (dp(19)..dp(22)).map { bitmap.getPixel(it, y) }.maxBy { Color.red(it) }
                 assertTrue(Color.red(contour) > Color.red(fill))
@@ -143,9 +143,13 @@ class AppFavoritesViewTest {
                 assertEquals("rounded upper right corner", 0, bitmap.getPixel(dp(21), tile.top))
                 assertEquals("rounded lower right corner", 0, bitmap.getPixel(dp(21), tile.bottom - 1))
                 val centerY = tile.top + tile.height / 2
-                assertTrue("white grid inside the pill", (centerY - dp(8) until centerY + dp(8)).any { iconY ->
-                    (dp(3) until dp(19)).any { x -> Color.red(bitmap.getPixel(x, iconY)) > 220 }
-                })
+                val iconPixels = (centerY - dp(8) until centerY + dp(8)).flatMap { iconY ->
+                    (dp(3) until dp(19)).map { x -> bitmap.getPixel(x, iconY) }
+                }
+                assertTrue("white grid inside the pill", iconPixels.any { Color.red(it) > 220 })
+                assertEquals("the whole pill has 80% opacity", 204, iconPixels.maxOf { Color.alpha(it) })
+                assertEquals("the other line's pill is hidden", -1,
+                    rightEdge(bitmap, edgeY(tiles.getChildAt(if (index == 0) 2 else 0))))
             }
         }
         val focusables = ArrayList<View>()
@@ -156,22 +160,33 @@ class AppFavoritesViewTest {
     }
 
     @Test
-    fun `column one of either logical line expands both pills and other focus retracts both`() {
+    fun `only the focused line shows its pill and column one expands it`() {
         setFavoriteRows(1, 3)
         for ((index, width) in listOf(0 to 22, 2 to 10, 1 to 22, 3 to 10, 0 to 22)) {
             assertTrue(tiles.getChildAt(index).requestFocusFromTouch())
+            drawn { bitmap ->
+                val otherLine = tiles.getChildAt(if (index == 0) 1 else 0)
+                assertEquals("unfocused line hides without waiting for the slide", -1, rightEdge(bitmap, edgeY(otherLine)))
+            }
             advance()
             drawn { bitmap ->
-                for (first in listOf(0, 1)) assertPillWidth(bitmap, tiles.getChildAt(first), width)
+                for (first in listOf(0, 1)) {
+                    val rowFocused = (index == 0) == (first == 0)
+                    if (rowFocused) assertPillWidth(bitmap, tiles.getChildAt(first), width)
+                    else assertEquals(-1, rightEdge(bitmap, edgeY(tiles.getChildAt(first))))
+                }
             }
         }
         val outside = View(controller.get()).apply { isFocusableInTouchMode = true }
         (tiles.parent as ViewGroup).addView(outside, 1, 1)
         assertTrue(outside.requestFocusFromTouch())
         assertFalse(tiles.hasFocus())
+        drawn { bitmap ->
+            for (first in listOf(0, 1)) assertEquals(-1, rightEdge(bitmap, edgeY(tiles.getChildAt(first))))
+        }
         advance()
         drawn { bitmap ->
-            for (first in listOf(0, 1)) assertPillWidth(bitmap, tiles.getChildAt(first), 10)
+            for (first in listOf(0, 1)) assertEquals(-1, rightEdge(bitmap, edgeY(tiles.getChildAt(first))))
         }
     }
 
@@ -190,12 +205,10 @@ class AppFavoritesViewTest {
             drawn { assertPillWidth(it, tile, 22) }
             advance(40)
             val extent = drawn { bitmap ->
-                for (first in listOf(0, 2)) {
-                    val row = tiles.getChildAt(first)
-                    val width = rightEdge(bitmap, edgeY(row)) + 1
-                    assertTrue("partway through the 12 dp slide: $width px", width > dp(10) && width < dp(22))
-                    assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(row))))
-                }
+                val width = rightEdge(bitmap, edgeY(tile)) + 1
+                assertTrue("partway through the 12 dp slide: $width px", width > dp(10) && width < dp(22))
+                assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(tile))))
+                assertEquals(-1, rightEdge(bitmap, edgeY(tiles.getChildAt(2))))
                 rightEdge(bitmap, edgeY(tile))
             }
             tiles.requestLayout()
@@ -203,11 +216,9 @@ class AppFavoritesViewTest {
             drawn { assertEquals("a layout does not snap the slide", extent, rightEdge(it, edgeY(tile))) }
             advance(160)
             drawn { bitmap ->
-                for (first in listOf(0, 2)) {
-                    val row = tiles.getChildAt(first)
-                    assertPillWidth(bitmap, row, 10)
-                    assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(row))))
-                }
+                assertPillWidth(bitmap, tile, 10)
+                assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(tile))))
+                assertEquals(-1, rightEdge(bitmap, edgeY(tiles.getChildAt(2))))
             }
         } finally {
             ShadowChoreographer.setPaused(false)
@@ -225,7 +236,7 @@ class AppFavoritesViewTest {
             drawn { bitmap ->
                 for (first in listOf(0, 2)) {
                     val tile = tiles.getChildAt(first)
-                    if (editing) assertEquals(-1, rightEdge(bitmap, edgeY(tile)))
+                    if (editing || first != 0) assertEquals(-1, rightEdge(bitmap, edgeY(tile)))
                     else assertPillWidth(bitmap, tile, 22)
                 }
             }
@@ -274,17 +285,16 @@ class AppFavoritesViewTest {
             val opacity = drawn { Color.alpha(it.getPixel(dp(2), edgeY(tiles.getChildAt(0)))) }
             tiles.scrollTo(dp(8), dp(6))
             drawn { bitmap ->
-                for (first in listOf(0, 2)) {
-                    val tile = tiles.getChildAt(first)
-                    assertPillWidth(bitmap, tile, width)
-                    assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(tile))))
-                    val top = tile.top - tiles.scrollY
-                    val bottom = tile.bottom - tiles.scrollY
-                    assertEquals(0, bitmap.getPixel(dp(2), top - 1))
-                    assertTrue(Color.alpha(bitmap.getPixel(dp(2), top + dp(2))) > 0)
-                    assertTrue(Color.alpha(bitmap.getPixel(dp(2), bottom - dp(2))) > 0)
-                    assertEquals(0, bitmap.getPixel(dp(2), bottom + 1))
-                }
+                assertEquals(-1, rightEdge(bitmap, edgeY(tiles.getChildAt(2))))
+                val tile = tiles.getChildAt(0)
+                assertPillWidth(bitmap, tile, width)
+                assertEquals(opacity, Color.alpha(bitmap.getPixel(dp(2), edgeY(tile))))
+                val top = tile.top - tiles.scrollY
+                val bottom = tile.bottom - tiles.scrollY
+                assertEquals(0, bitmap.getPixel(dp(2), top - 1))
+                assertTrue(Color.alpha(bitmap.getPixel(dp(2), top + dp(2))) > 0)
+                assertTrue(Color.alpha(bitmap.getPixel(dp(2), bottom - dp(2))) > 0)
+                assertEquals(0, bitmap.getPixel(dp(2), bottom + 1))
             }
         }
     }

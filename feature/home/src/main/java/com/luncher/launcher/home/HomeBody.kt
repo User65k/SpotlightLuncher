@@ -65,6 +65,7 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         favorites.favoriteRows = 0 to 0
         favorites.aboveGrid = ::aboveGrid
         favorites.belowGrid = ::leaveGrid
+        tiles.sideExit = { _, direction -> closeGrid(direction) }
         appsEntry.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), entryFocused)
             addState(intArrayOf(), entryRest)
@@ -97,15 +98,20 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         setPageFocus()
         startSlide(-slideSide * width)
         requestLayout()
-        val target = tiles.getChildAt(if (direction == FOCUS_LEFT) tiles.childCount - 1 else 0)
+        val target = tiles.edgeOfRow(favorites.rowOf(departed), if (direction == FOCUS_LEFT) FOCUS_RIGHT else FOCUS_LEFT)
             ?: rootView.findViewById(R.id.home_settings)
         target.requestFocus()
         return target
     }
 
-    /** Back restores the same favorite, a neighbor if it disappeared, or the empty-page entry. */
-    fun closeGrid(): View? {
+    /** Back or a horizontal edge restores the departed favorite, its neighbor, or the Apps entry. */
+    fun closeGrid(direction: Int = 0): View? {
         if (!gridOpen) return favoriteReturn()
+        // At rest either edge can return. During a slide, reverse it without moving either page abruptly.
+        if (!sliding && (direction == FOCUS_LEFT || direction == FOCUS_RIGHT)) {
+            slideSide = if (direction == FOCUS_LEFT) 1 else -1
+            pageOffset = -slideSide * width
+        }
         showingGrid = false
         pageChanged?.invoke()
         setPageFocus()

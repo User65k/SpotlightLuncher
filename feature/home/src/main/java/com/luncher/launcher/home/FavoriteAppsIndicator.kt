@@ -6,7 +6,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.widget.Scroller
 
-/** Shared drawing and slide for both lines; no extra focus target or layout on a focus move. */
+/** Drawing and slide for the focused line; no extra focus target or layout on a focus move. */
 internal class FavoriteAppsIndicator(context: Context) {
     private val density = context.resources.displayMetrics.density
     private val width = 22f * density
@@ -70,6 +70,8 @@ internal class FavoriteAppsIndicator(context: Context) {
     fun draw(canvas: Canvas, left: Int, top: Int) {
         val saved = canvas.save()
         canvas.translate((left + offset).toFloat(), top.toFloat())
+        // Composite the overlapping fill, border and icon together at 80% opacity.
+        canvas.saveLayerAlpha(0f, 0f, width, height.toFloat(), 204)
         canvas.drawPath(shape, fill)
         canvas.drawPath(edge, border)
         icon.draw(canvas)
