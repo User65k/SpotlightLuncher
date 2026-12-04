@@ -28,11 +28,13 @@ import com.luncher.launcher.ui.R as UiR
  * A focusable Watch Next slideshow. The owner supplies complete slides and handles navigation
  * and activation; until the first is ready this takes no room and draws nothing.
  *
- * Only the caption reserves space. The slides extend behind the grid to the bottom of the body's
- * viewport, drawn before the tiles and above the wallpaper, independently of the grid's scroll.
+ * Only the caption reserves space in the body. [FeaturedArtworkView] draws the same slides behind
+ * the whole home screen, including the fixed top bar, without moving the caption or grid viewport.
+ * In isolation, a slide draws its own artwork instead.
  *
  * Measure explicitly, even while GONE, with the body's whole viewport to obtain [artworkWidth]
- * and [artworkHeight]. [headerHeight] alone is reserved above the grid. [clear] drops references, not the caller's bitmaps, which may be shared with cards.
+ * and [artworkHeight]. [headerHeight] alone is reserved above the grid. [clear] drops references,
+ * not the caller's bitmaps, which may be shared with cards.
  */
 internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null) : ViewGroup(context, attrs) {
     private val slides = arrayOf(FeaturedSlide(context), FeaturedSlide(context))
@@ -42,11 +44,13 @@ internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null
         addUpdateListener {
             slides[front].alpha = it.animatedFraction
             slides[1 - front].alpha = 1f - it.animatedFraction
+            artworkView?.invalidate()
         }
         addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
                 slides[front].alpha = 1f
                 slides[1 - front].clear()
+                artworkView?.invalidate()
             }
         })
     }
@@ -70,8 +74,29 @@ internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null
         strokeWidth = resources.displayMetrics.density * 2
     }
     private val focusBounds = RectF()
-    private val side = resources.getDimensionPixelSize(UiR.dimen.screen_padding_horizontal).toFloat()
     private val inset = resources.getDimensionPixelSize(R.dimen.home_featured_caption_inset).toFloat()
+
+    private var artworkView: FeaturedArtworkView? = null
+
+    fun placeArtworkIn(view: FeaturedArtworkView) {
+        artworkView = view
+        view.featured = this
+        view.visibility = if (program == null) INVISIBLE else VISIBLE
+        for (slide in slides) slide.separateArtwork = true
+        requestLayout()
+    }
+
+    fun scrollArtwork(scrollY: Int) {
+        artworkView?.translationY = -scrollY.toFloat()
+    }
+
+    fun drawArtwork(canvas: Canvas) {
+        // Match the caption's drawing order throughout a crossfade, without another bitmap.
+        for (index in 0 until childCount) {
+            val slide = getChildAt(index) as FeaturedSlide
+            if (slide.visibility == VISIBLE && slide.alpha > 0f) slide.drawArtwork(canvas)
+        }
+    }
 
     val artworkWidth: Int get() = (measuredWidth * ARTWORK_FRACTION).toInt()
     var artworkHeight: Int = 0
@@ -100,6 +125,8 @@ internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         isFocusable = true
         visibility = VISIBLE
+        artworkView?.visibility = VISIBLE
+        artworkView?.invalidate()
         if (replacing) {
             slides[front].alpha = 0f
             fade.start()
@@ -117,6 +144,7 @@ internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null
         isFocusable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         visibility = GONE
+        artworkView?.visibility = INVISIBLE
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
@@ -144,12 +172,12 @@ internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null
         if (direction == FOCUS_LEFT || direction == FOCUS_RIGHT) this else super.focusSearch(direction)
 
     override fun getFocusedRect(rect: Rect) {
-        rect.set(side.toInt(), 0, width - side.toInt(), headerHeight)
+        focusBounds.roundOut(rect)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (isFocused) canvas.drawRoundRect(focusBounds, inset / 2, inset / 2, focusPaint)
+        if (isFocused && !focusBounds.isEmpty) canvas.drawRoundRect(focusBounds, inset / 2, inset / 2, focusPaint)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -158,30 +186,52 @@ internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null
         val height = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) maximum
             else minOf(maximum, (MeasureSpec.getSize(heightMeasureSpec) * .4f).toInt())
         headerHeight = height
-        artworkHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) maximum
+        val viewportHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) maximum
             else MeasureSpec.getSize(heightMeasureSpec)
+        val screenHeight = artworkView?.measuredHeight?.takeIf { it > 0 } ?: viewportHeight
+                artworkHeight = (screenHeight * ARTWORK_HEIGHT_FRACTION).toInt()
         for (slide in slides) {
             slide.headerHeight = height
-            slide.measure(exact(width), exact(artworkHeight))
+            slide.artworkSize(width, artworkHeight)
+            slide.measure(exact(width), exact(viewportHeight))
         }
-        setMeasuredDimension(width, artworkHeight)
+        setMeasuredDimension(width, viewportHeight)
+        artworkView?.invalidate()
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        for (slide in slides) slide.layout(0, 0, width, artworkHeight)
-        focusBounds.set(side - inset / 2, inset / 2, width - side + inset / 2, headerHeight - inset / 2)
+        for (slide in slides) slide.layout(0, 0, width, height)
+        focusBounds.set(slides[front].identityBounds)
+        if (!focusBounds.isEmpty) focusBounds.inset(-inset / 2, -inset / 2)
     }
 
     override fun generateDefaultLayoutParams(): LayoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
     private companion object {
         const val ARTWORK_FRACTION = .7f
+                const val ARTWORK_HEIGHT_FRACTION = .8f
+    }
+}
+
+/** A non-focusable root layer; its owner retains the slides, images and crossfade lifecycle. */
+internal class FeaturedArtworkView(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
+    var featured: FeaturedContentView? = null
+
+    init {
+        visibility = INVISIBLE // Still measured before the body, even while its first load is pending.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        featured?.drawArtwork(canvas)
     }
 }
 
 /** A whole slide fades as one, so a new poster never appears under the previous caption. */
 private class FeaturedSlide(context: Context) : ViewGroup(context) {
     var headerHeight = 0
+    var separateArtwork = false
+    val identityBounds = RectF()
     private var artwork: Bitmap? = null
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val leftMask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
@@ -227,6 +277,7 @@ private class FeaturedSlide(context: Context) : ViewGroup(context) {
         isFocusable = false
         // The home screen's physical arrangement never mirrors, but provider text may be RTL.
         textDirection = TEXT_DIRECTION_FIRST_STRONG
+        textAlignment = TEXT_ALIGNMENT_VIEW_START
     }
 
     fun bind(program: ContentProgram, sourceName: String, image: Bitmap, appLogo: Bitmap?) {
@@ -311,10 +362,15 @@ private class FeaturedSlide(context: Context) : ViewGroup(context) {
     private fun contentHeight(): Int {
         var result = sourceHeight
         for (line in lines) if (line.visibility == VISIBLE) {
-            if (result > 0) result += gap
+            if (result > 0) result += if (line !== title && line === firstOptional()) inset else gap
             result += line.measuredHeight
         }
         return result
+    }
+
+    private fun firstOptional(): View? {
+        for (index in 1 until lines.size) if (lines[index].visibility == VISIBLE) return lines[index]
+        return null
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -327,19 +383,37 @@ private class FeaturedSlide(context: Context) : ViewGroup(context) {
             top += sourceHeight + gap
         }
         for (line in lines) if (line.visibility == VISIBLE) {
+            if (line === firstOptional()) top += inset - gap
             line.layout(side, top, side + line.measuredWidth, top + line.measuredHeight)
             top += line.measuredHeight + gap
         }
+        identityBounds.setEmpty()
+        if (logo.visibility == VISIBLE) identityBounds.union(logo.left.toFloat(), logo.top.toFloat(), logo.right.toFloat(), logo.bottom.toFloat())
+        includeIdentity(source)
+        includeIdentity(title)
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    private fun includeIdentity(text: OutlinedTextView) {
+        if (text.visibility != VISIBLE || text.text.isBlank()) return
+        val layout = text.layout ?: return
+        for (line in 0 until layout.lineCount) {
+            val left = text.left + text.compoundPaddingLeft + layout.getLineLeft(line)
+            val right = text.left + text.compoundPaddingLeft + layout.getLineRight(line)
+            identityBounds.union(left, text.top.toFloat(), right, text.bottom.toFloat())
+        }
+    }
+
+    fun artworkSize(w: Int, h: Int) {
+        if (imageBounds.right == w.toFloat() && imageBounds.bottom == h.toFloat()) return
         val imageWidth = (w * .7f).toInt()
         imageBounds.set((w - imageWidth).toFloat(), 0f, w.toFloat(), h.toFloat())
         if (imageWidth > 0 && h > 0) {
             leftMask.shader = LinearGradient(imageBounds.left, 0f, imageBounds.left + imageWidth * .65f, 0f,
                 intArrayOf(Color.TRANSPARENT, 0x24FFFFFF, 0xA6FFFFFF.toInt(), Color.WHITE),
                 floatArrayOf(0f, .3f, .7f, 1f), Shader.TileMode.CLAMP)
-            bottomMask.shader = LinearGradient(0f, h * .6f, 0f, h.toFloat(),
+            // Finish before the TV's bottom overscan margin, not at an edge it may hide.
+            val bottom = (h - resources.getDimensionPixelSize(R.dimen.home_padding_vertical)).coerceAtLeast(1).toFloat()
+            bottomMask.shader = LinearGradient(0f, bottom * .6f, 0f, bottom,
                 intArrayOf(Color.WHITE, 0xBFFFFFFF.toInt(), Color.TRANSPARENT), floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
         }
         updateCrop()
@@ -351,18 +425,24 @@ private class FeaturedSlide(context: Context) : ViewGroup(context) {
         val scale = maxOf(imageBounds.width() / image.width, imageBounds.height() / image.height)
         val cropWidth = (imageBounds.width() / scale).toInt().coerceIn(1, image.width)
         val cropHeight = (imageBounds.height() / scale).toInt().coerceIn(1, image.height)
-        val left = (image.width - cropWidth) / 2
+        // Keep the publisher's right edge flush with the screen; the left side feathers away.
+                val left = image.width - cropWidth
         val top = (image.height - cropHeight) / 2
         crop.set(left, top, left + cropWidth, top + cropHeight)
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (!separateArtwork) drawArtwork(canvas, 1f)
+    }
+
+    fun drawArtwork(canvas: Canvas, opacity: Float = alpha) {
         val image = artwork ?: return
         if (imageBounds.isEmpty) return
         // Separate DST_IN passes avoid nested same-type ComposeShaders (broken on API 26/27).
         // Only the artwork is masked: its transparent edges reveal the actual wallpaper, while
         // the caption and logo stay crisp and readable on it.
         val layer = canvas.saveLayer(imageBounds, null)
+        bitmapPaint.alpha = (opacity * 255).toInt()
         canvas.drawBitmap(image, crop, imageBounds, bitmapPaint)
         canvas.drawRect(imageBounds, leftMask)
         canvas.drawRect(imageBounds, bottomMask)

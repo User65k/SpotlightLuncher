@@ -23,6 +23,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 /** One image per consumer job; no prefetch, disk cache or URL logging. */
 class UriContentArtwork internal constructor(
@@ -152,14 +153,12 @@ class UriContentArtwork internal constructor(
         val decoded = input().use { BitmapFactory.decodeStream(it, null, options) } ?: return null
         try {
             checkRunning(ended)
-            val scale = minOf(width.toFloat() / decoded.width, height.toFloat() / decoded.height)
-            val shownWidth = decoded.width * scale
-            val shownHeight = decoded.height * scale
-            val left = (width - shownWidth) / 2
-            val top = (height - shownHeight) / 2
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val scale = minOf(width.toDouble() / w, height.toDouble() / h)
+            val shownWidth = (w * scale).roundToInt().coerceIn(1, width)
+            val shownHeight = (h * scale).roundToInt().coerceIn(1, height)
+            val bitmap = Bitmap.createBitmap(shownWidth, shownHeight, Bitmap.Config.ARGB_8888)
             try {
-                Canvas(bitmap).drawBitmap(decoded, null, RectF(left, top, left + shownWidth, top + shownHeight), Paint(Paint.FILTER_BITMAP_FLAG))
+                Canvas(bitmap).drawBitmap(decoded, null, RectF(0f, 0f, shownWidth.toFloat(), shownHeight.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
                 checkRunning(ended)
                 return bitmap
             } catch (e: Exception) {

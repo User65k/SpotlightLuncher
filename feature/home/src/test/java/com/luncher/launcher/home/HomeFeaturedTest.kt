@@ -118,6 +118,34 @@ class HomeFeaturedTest {
     }
 
     @Test
+    fun `root artwork uses eighty percent of the screen for loading without enlarging the body caption or grid`() {
+        val f = fixture
+        val artwork = FeaturedArtworkView(f.context)
+        artwork.measure(View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+        artwork.layout(0, 0, 1920, 1080)
+        f.view.placeArtworkIn(artwork)
+        val first = f.poster(program(1))
+        f.start(listOf(first))
+        assertEquals(View.INVISIBLE, artwork.visibility)
+        f.complete()
+        f.resize(1920, 900)
+        assertEquals(900, f.view.measuredHeight)
+        assertEquals(360, f.view.headerHeight)
+        assertEquals(864, f.view.artworkHeight)
+        val request = f.artwork.requests.single()
+        assertTrue(abs(request.width.toDouble() / request.height - f.view.artworkWidth.toDouble() / 864) < .01)
+        assertEquals(View.VISIBLE, artwork.visibility)
+        f.controller.stop()
+        assertEquals(View.INVISIBLE, artwork.visibility)
+        assertNull(f.view.program)
+        f.controller.start()
+        f.controller.layout()
+        assertEquals("No root poster returns before access is checked again", View.INVISIBLE, artwork.visibility)
+        assertEquals(0, f.jobs.pending)
+    }
+
+    @Test
     fun `poster precedes thumbnail and every fallback and branding image is a separate low priority job`() {
         val f = fixture
         val first = program(1).copy(thumbnailUri = "https://pictures.example/thumb.png", logoUri = "android.resource://tv.movies/logo")

@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Handler
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -25,6 +26,7 @@ import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentRow
 import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.LatestRequest
+import com.luncher.launcher.ui.OkHold
 import com.luncher.launcher.ui.color
 import com.luncher.launcher.ui.R as UiR
 
@@ -39,8 +41,21 @@ internal class ContentRowView(
     adjacent: (Int, Int) -> View?,
 ) : LinearLayout(context) {
     private val strip = ContentStrip(context, adjacent)
+    private val description = if (row.id != "watch_next" && row.programs.any { !it.description.isNullOrBlank() }) {
+        contentText(context, "", 14f).apply {
+            id = R.id.home_content_item_description
+            setSingleLine(false)
+            setLines(2)
+            visibility = INVISIBLE
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    } else null
+    private val cardFocusChanged: (ContentCardView, Boolean) -> Unit = { card, gainFocus ->
+        showDescription(if (gainFocus) card.focusedDescription else null)
+    }
     val cards: List<ContentCardView> = row.programs.map { program ->
-        ContentCardView(context, program, sources[program.packageName] ?: program.packageName, graph, handler)
+        ContentCardView(context, program, sources[program.packageName] ?: program.packageName, graph, handler,
+            channel = row.id != "watch_next", focused = cardFocusChanged)
     }
 
     init {
@@ -48,6 +63,7 @@ internal class ContentRowView(
         orientation = VERTICAL
         clipChildren = false
         clipToPadding = false
+        setPadding(0, 0, 0, resources.getDimensionPixelSize(R.dimen.home_content_row_gap))
         val margin = resources.getDimensionPixelSize(UiR.dimen.screen_padding_horizontal)
         addView(contentText(context, row.title, 20f).apply {
             id = R.id.home_content_heading
@@ -57,6 +73,27 @@ internal class ContentRowView(
         })
         for (card in cards) strip.addView(card)
         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        description?.let { text ->
+            // setLines alone still requests layout when text wraps, cancelling the body's scroll.
+            // A fixed slot uses the scaled font's line height and keeps room for the outline.
+            val height = 2 * text.lineHeight + text.compoundPaddingTop + text.compoundPaddingBottom
+            addView(text, LayoutParams(LayoutParams.MATCH_PARENT, height).apply {
+                leftMargin = margin
+                rightMargin = margin
+                // Unlike the cards, this caption has no strip padding below it for TV overscan.
+                bottomMargin = (resources.getDimensionPixelSize(R.dimen.home_padding_vertical) - paddingBottom).coerceAtLeast(0)
+            })
+        }
+    }
+
+
+    private fun showDescription(value: String?) {
+        description?.let {
+            it.text = value ?: ""
+            // Keep the two-line slot while moving among this row's cards, including one without
+            // a description. Rows with no descriptions never create the slot.
+            it.visibility = if (value == null) INVISIBLE else VISIBLE
+        }
     }
 
     fun cardAt(index: Int): View? = cards.getOrNull(index.coerceIn(0, (cards.size - 1).coerceAtLeast(0)))
@@ -65,33 +102,38 @@ internal class ContentRowView(
 @SuppressLint("ViewConstructor") // Created only by ContentRowView.
 private class ContentStrip(context: Context, private val adjacent: (Int, Int) -> View?) : ViewGroup(context) {
     private val gap = resources.getDimensionPixelSize(R.dimen.home_content_gap)
-    private val cardWidth = resources.getDimensionPixelSize(R.dimen.home_content_card_width)
     private var end = 0
+    private var cardHeight = 0
 
     init {
         val side = resources.getDimensionPixelSize(UiR.dimen.screen_padding_horizontal)
-        setPadding(side, resources.getDimensionPixelSize(R.dimen.home_content_zoom_room), side,
-            resources.getDimensionPixelSize(R.dimen.home_padding_vertical) + resources.getDimensionPixelSize(R.dimen.home_content_zoom_room))
+        val zoom = resources.getDimensionPixelSize(R.dimen.home_content_zoom_room)
+        val headingGap = resources.getDimensionPixelSize(R.dimen.home_content_heading_gap)
+        setPadding(side, headingGap, side, zoom)
+        clipChildren = false
         clipToPadding = false
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val cardWidth = cardWidth.coerceAtMost((width - paddingLeft - paddingRight).coerceAtLeast(1))
-        var height = 0
+        val available = (width - paddingLeft - paddingRight).coerceAtLeast(1)
+        cardHeight = 0
         for (i in 0 until childCount) {
-            val card = getChildAt(i)
-            card.measure(MeasureSpec.makeMeasureSpec(cardWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-            height = maxOf(height, card.measuredHeight)
+            val card = getChildAt(i) as ContentCardView
+            card.measure(MeasureSpec.makeMeasureSpec(card.preferredWidth.coerceAtMost(available), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            cardHeight = maxOf(cardHeight, card.measuredHeight)
         }
-        setMeasuredDimension(width, height + paddingTop + paddingBottom)
+        setMeasuredDimension(width, cardHeight + paddingTop + paddingBottom)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         var left = paddingLeft
         for (i in 0 until childCount) {
             val card = getChildAt(i)
-            card.layout(left, paddingTop, left + card.measuredWidth, paddingTop + card.measuredHeight)
+            // Titles share a baseline even when a row mixes landscape and portrait posters.
+            val top = paddingTop + cardHeight - card.measuredHeight
+            card.layout(left, top, left + card.measuredWidth, top + card.measuredHeight)
             left += card.measuredWidth + gap
         }
         end = (left - gap + paddingRight - width).coerceAtLeast(0)
@@ -135,10 +177,21 @@ internal class ContentCardView(
     source: String,
     private val graph: HomeGraph,
     private val handler: Handler,
+    private val channel: Boolean = program.watchNextType == null,
+    private val focused: ((ContentCardView, Boolean) -> Unit)? = null,
 ) : LinearLayout(context) {
     private val image = ImageView(context)
     private val poster = FrameLayout(context)
-    private val progress = if (program.watchNextType != null && program.durationMillis > 0) {
+    private val posterRatio = program.posterAspectRatio?.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+    private val maxPosterHeight = resources.getDimensionPixelSize(R.dimen.home_content_poster_max_height)
+    private val frame = resources.getDimensionPixelSize(R.dimen.home_content_frame)
+    val preferredWidth = (maxPosterHeight * posterRatio).toInt().coerceIn(1,
+        (resources.getDimensionPixelSize(R.dimen.home_content_card_width) - 2 * frame).coerceAtLeast(1)) + 2 * frame
+    val focusedDescription: String? = if (channel) program.description?.takeIf { it.isNotBlank() } else null
+    private val label = context.getString(R.string.home_content_description, program.title, source)
+    private val focusedLabel = focusedDescription?.let { "$label. $it" } ?: label
+    private val okHold = OkHold(this)
+    private val progress = if (!channel && program.watchNextType != null && program.durationMillis > 0) {
         ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             id = R.id.home_content_progress
             isIndeterminate = false
@@ -175,29 +228,28 @@ internal class ContentCardView(
         isFocusable = true
         isFocusableInTouchMode = true
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-        contentDescription = context.getString(R.string.home_content_description, program.title, source)
+        contentDescription = label
         stateListAnimator = AnimatorInflater.loadStateListAnimator(context, R.animator.home_tile_focus)
-        val inset = resources.getDimensionPixelSize(R.dimen.home_content_frame)
-        setPadding(inset, inset, inset, inset)
+        setPadding(frame, frame, frame, frame)
         image.id = R.id.home_content_artwork
-        image.scaleType = ImageView.ScaleType.CENTER_CROP
-        image.background = GradientDrawable().apply {
+        image.scaleType = ImageView.ScaleType.FIT_CENTER
+        poster.background = GradientDrawable().apply {
             setColor(0x66333333)
             cornerRadius = 8 * resources.displayMetrics.density
         }
-        image.clipToOutline = true
+        // One outline clips the poster and its edge-to-edge progress overlay together.
+        poster.clipToOutline = true
         poster.addView(image, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         progress?.let { bar ->
-            val margin = resources.getDimensionPixelSize(R.dimen.home_content_progress_inset)
             poster.addView(bar, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,
-                resources.getDimensionPixelSize(R.dimen.home_content_progress_height), Gravity.BOTTOM).apply {
-                setMargins(margin, 0, margin, margin)
-            })
+                resources.getDimensionPixelSize(R.dimen.home_content_progress_height), Gravity.BOTTOM))
         }
         addView(poster, LayoutParams(LayoutParams.MATCH_PARENT, 1))
         addView(contentText(context, program.title, 16f).apply { id = R.id.home_content_title },
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(contentText(context, source, 12f), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        if (!channel) {
+            addView(contentText(context, source, 12f), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         for (i in 0 until childCount) getChildAt(i).importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         setOnClickListener {
@@ -217,9 +269,37 @@ internal class ContentCardView(
         }
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val handled = super.onKeyDown(keyCode, event)
+        okHold.down(keyCode, event)
+        return handled
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = okHold.up(keyCode) || super.onKeyUp(keyCode, event)
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus) okHold.cancel()
+        contentDescription = if (gainFocus) focusedLabel else label
+        // An ancestor switching to a sibling clears this card's focus without clearChildFocus
+        // reaching its row. Follow the actual focus change, with the row's callback made once.
+        focused?.invoke(this, gainFocus)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) okHold.cancel()
+    }
+
+    override fun onDetachedFromWindow() {
+        okHold.cancel()
+        super.onDetachedFromWindow()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // Bounded artwork in pixels, including at unusual TV densities; no full-size posters kept.
-        poster.layoutParams.height = ((MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight) * 9 / 16).coerceAtLeast(1)
+        // Fit each supplied shape inside a bounded box rather than making a portrait row tall.
+        val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(1)
+        poster.layoutParams.height = (width / posterRatio).toInt().coerceIn(1, maxPosterHeight)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 

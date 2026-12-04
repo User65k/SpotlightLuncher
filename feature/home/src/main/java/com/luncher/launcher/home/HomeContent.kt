@@ -13,6 +13,7 @@ import com.luncher.domain.apps.ownBanner
 import com.luncher.domain.content.ContentAccess
 import com.luncher.domain.content.ContentCatalog
 import com.luncher.domain.content.ContentPreferences
+import com.luncher.domain.content.ContentProgram
 import com.luncher.domain.content.ContentRow
 import com.luncher.domain.content.contentRows
 import com.luncher.domain.content.featuredPrograms
@@ -25,6 +26,7 @@ internal class HomeContent(
     private val rows: LinearLayout,
     private val settingsEntry: View,
     private val graph: HomeGraph,
+    private val openMenu: (ContentProgram) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val featured = HomeFeatured(body.findViewById(R.id.home_featured), body, graph, handler)
@@ -172,7 +174,10 @@ internal class HomeContent(
                     else -> null
                 }
             }.also { view ->
-                for (card in view.cards) card.accent(accent)
+                for (card in view.cards) {
+                    card.accent(accent)
+                    card.setOnLongClickListener { openMenu(card.program); true }
+                }
                 rows.addView(view)
             }
         }

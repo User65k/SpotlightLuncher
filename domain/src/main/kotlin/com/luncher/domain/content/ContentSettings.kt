@@ -10,6 +10,7 @@ data class ContentPreferences(
     // Explicit channel choices override the legacy package exclusion without enabling its siblings.
     val channelOverrides: Map<ChannelId, Boolean> = emptyMap(),
     val channelOrder: List<ChannelId> = emptyList(),
+    val dismissedPrograms: Set<DismissedProgram> = emptySet(),
 )
 
 interface ContentSettings {
@@ -30,7 +31,8 @@ fun contentRows(
     excludedPackages: Set<String> = emptySet(),
 ): List<ContentRow> {
     fun usable(program: ContentProgram) = program.packageName !in excludedPackages &&
-        program.packageName.isNotBlank() && program.title.isNotBlank() && program.intentUri.isNotBlank()
+        program.packageName.isNotBlank() && program.title.isNotBlank() && program.intentUri.isNotBlank() &&
+        program.dismissal() !in preferences.dismissedPrograms
     val rows = mutableListOf<ContentRow>()
     if (preferences.watchNextEnabled) {
         val programs = catalog.watchNext.filter {

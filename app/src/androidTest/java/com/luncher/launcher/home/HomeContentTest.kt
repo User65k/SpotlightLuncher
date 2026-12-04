@@ -6,12 +6,14 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.pressKey
 import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
+import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.Visibility
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.hasFocus
@@ -22,6 +24,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withTagValue
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.luncher.domain.appearance.Appearance
 import com.luncher.domain.appearance.FakeAppearanceSettings
@@ -45,12 +48,14 @@ import com.luncher.domain.content.FakeContentSourceImages
 import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.content.MAX_PROGRAMS_PER_ROW
 import com.luncher.domain.content.WatchNextType
+import com.luncher.domain.content.dismissal
 import com.luncher.domain.pictures.FakePictureImages
 import com.luncher.domain.wallpaper.FakeStoredWallpaper
 import com.luncher.domain.wallpaper.Wallpaper
 import com.luncher.launcher.AppGraph
 import com.luncher.launcher.LuncherApplication
 import com.luncher.launcher.testing.RetryWhenCovered
+import com.luncher.launcher.testing.longPressOk
 import com.luncher.launcher.testing.matchesNow
 import com.luncher.launcher.testing.resolvedHome
 import com.luncher.launcher.testing.waitForFocus
@@ -61,10 +66,12 @@ import com.luncher.launcher.home.R as HomeR
 import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.equalTo
+import org.hamcrest.Matchers.not
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -85,6 +92,7 @@ class HomeContentTest {
     private lateinit var launcher: FakeContentLauncher
     private lateinit var installed: FakeInstalledApps
     private lateinit var settings: FakeContentSettings
+    private lateinit var content: FakeTvContent
 
     @Before
     fun startFromTheHomeScreen() {
@@ -109,10 +117,34 @@ class HomeContentTest {
         program(id).copy(watchNextType = WatchNextType.NEW, posterUri = "content://sample/poster/$id")
     }
 
-    private fun launchWithContent(featured: Boolean = false): ActivityScenario<HomeActivity> {
+    private fun cardDetailsCatalog() = ContentCatalog(
+        watchNext = listOf(program(1).copy(contentId = "film-one"), program(2), program(3)),
+        channels = listOf(ContentChannel(1, source, "Films", listOf(
+            program(101).copy(
+                watchNextType = null, posterAspectRatio = 2f / 3f,
+                description = "The first film's story.",
+            ),
+            program(102).copy(
+                watchNextType = null,
+                description = "The second film's story is longer and can wrap onto two lines without moving the cards.",
+            ),
+            program(103).copy(watchNextType = null),
+        ))),
+    )
+
+    private fun launchWithContent(featured: Boolean = false, catalog: ContentCatalog? = null): ActivityScenario<HomeActivity> {
         launcher = FakeContentLauncher()
         installed = FakeInstalledApps(List(APP_COUNT) { app("app%02d".format(it + 1)) })
         settings = FakeContentSettings(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+        content = FakeTvContent(
+            catalog ?: ContentCatalog(
+                // NEW entries stay beyond the row cap so existing Watch Next cards 1 and 2 do not change.
+                watchNext = (1L..(MAX_PROGRAMS_PER_ROW + 3).toLong()).map(::program) +
+                    if (featured) featuredPrograms() else emptyList(),
+                channels = listOf(ContentChannel(1, source, "Films", (101L..103L).map(::program))),
+            ),
+            availability = ContentAccess.AVAILABLE,
+        )
         application.graph = object : AppGraph(application) {
             override val installedApps = installed
             override val appArrangements = FakeAppArrangements()
@@ -123,15 +155,7 @@ class HomeContentTest {
                 fullBottomRow = false,
             )))
             override val contentSettings = settings
-            override val tvContent = FakeTvContent(
-                ContentCatalog(
-                    // NEW entries stay beyond the row cap so existing Watch Next cards 1 and 2 do not change.
-                    watchNext = (1L..(MAX_PROGRAMS_PER_ROW + 3).toLong()).map(::program) +
-                        if (featured) featuredPrograms() else emptyList(),
-                    channels = listOf(ContentChannel(1, source, "Films", (101L..103L).map(::program))),
-                ),
-                availability = ContentAccess.AVAILABLE,
-            )
+            override val tvContent = content
             override val contentLauncher = launcher
             override val contentArtwork = FakeContentArtwork<Bitmap>().apply {
                 if (featured) for (entry in featuredPrograms()) images[checkNotNull(entry.posterUri)] = plainImage(640, 360)
@@ -157,6 +181,15 @@ class HomeContentTest {
     private fun press(keyCode: Int) {
         onView(isRoot()).perform(pressKey(keyCode))
     }
+
+    private fun pressInMenu(keyCode: Int) {
+        onView(isRoot()).inRoot(isDialog()).perform(pressKey(keyCode))
+    }
+
+    private fun waitForRemoveInMenu() = waitUntilMatches(
+        withText(HomeR.string.home_content_remove), allOf(hasFocus(), isCompletelyDisplayed()),
+        TIMEOUT_MS, root = isDialog(),
+    )
 
     private fun row(id: String): Matcher<View> =
         allOf(withTagValue(equalTo<Any>(id)), isDescendantOfA(withId(HomeR.id.home_content_rows)))
@@ -253,6 +286,133 @@ class HomeContentTest {
             waitForCard(channelRow, 102)
             scenario.onActivity { assertEquals(listOf(program(2), program(102)), launcher.opened) }
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
+        }
+    }
+
+    @Test
+    fun longPressOkOnACard_releaseDoesNotLaunch_andBackCancelsRemoval() {
+        launchWithContent().use { scenario ->
+            downIntoContent(scenario)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard("watch_next", 2)
+
+            longPressOk()
+            waitForRemoveInMenu()
+            scenario.onActivity {
+                assertTrue("Releasing a held OK must not open the program", launcher.opened.isEmpty())
+                assertTrue(settings.read().dismissedPrograms.isEmpty())
+                assertEquals(0, settings.saves)
+            }
+            pressInMenu(KeyEvent.KEYCODE_BACK)
+
+            waitForCard("watch_next", 2)
+            scenario.onActivity {
+                assertTrue(launcher.opened.isEmpty())
+                assertTrue(settings.read().dismissedPrograms.isEmpty())
+                assertEquals(0, settings.saves)
+            }
+        }
+    }
+
+    @Test
+    fun removeAfterCancellingACardsMenu_focusesTheNextCard_andSurvivesARefreshAndReturn() {
+        val catalog = cardDetailsCatalog()
+        val removed = catalog.watchNext.first()
+        val republished = removed.copy(id = 10_001, intentUri = "intent://program/republished")
+        val updated = program(2).copy(title = "Refreshed program 2")
+        launchWithContent(catalog = catalog).use { scenario ->
+            downIntoContent(scenario)
+            longPressOk()
+            waitForRemoveInMenu()
+            pressInMenu(KeyEvent.KEYCODE_BACK)
+            waitForCard("watch_next", 1)
+
+            longPressOk()
+            waitForRemoveInMenu()
+            scenario.onActivity { assertTrue(launcher.opened.isEmpty()) }
+            pressInMenu(KeyEvent.KEYCODE_DPAD_CENTER)
+
+            waitForCard("watch_next", 2)
+            onView(card("watch_next", 1)).check(doesNotExist())
+            scenario.onActivity {
+                assertEquals(setOf(removed.dismissal()), settings.read().dismissedPrograms)
+                assertEquals(1, settings.saves)
+                assertTrue(launcher.opened.isEmpty())
+                // Keep the dismissed content ID but change both its provider row ID and action.
+                content.catalog = catalog.copy(watchNext = listOf(republished, updated, program(3)))
+                content.refresh()
+            }
+            // A visible metadata change proves the refreshed catalog was actually rendered.
+            waitUntil(card("watch_next", 2), hasDescendant(withText(updated.title)))
+            waitForCard("watch_next", 2)
+            onView(card("watch_next", republished.id)).check(doesNotExist())
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+
+            waitForCard("watch_next", 2)
+            waitUntil(card("watch_next", 2), hasDescendant(withText(updated.title)))
+            onView(card("watch_next", 1)).check(doesNotExist())
+            onView(card("watch_next", republished.id)).check(doesNotExist())
+            scenario.onActivity {
+                assertEquals(setOf(removed.dismissal()), settings.read().dismissedPrograms)
+                assertEquals(1, settings.saves)
+                assertTrue(launcher.opened.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun channelDescription_followsRight_clearsForAnUndescribedCardAndOnUp_withoutMovingTheRow() {
+        val catalog = cardDetailsCatalog()
+        val programs = catalog.channels.single().programs
+        val description = allOf(withId(HomeR.id.home_content_item_description), isDescendantOfA(row(channelRow)))
+        launchWithContent(catalog = catalog).use { scenario ->
+            downIntoContent(scenario)
+            waitUntil(card("watch_next", 1), hasDescendant(allOf(withText("App01"), isCompletelyDisplayed())))
+            waitUntil(description, allOf(withText(""), withEffectiveVisibility(Visibility.INVISIBLE)))
+            press(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForCard(channelRow, 101)
+            waitUntil(description, allOf(withText(checkNotNull(programs[0].description)), withEffectiveVisibility(Visibility.VISIBLE)))
+            waitUntil(allOf(withId(HomeR.id.home_content_heading), isDescendantOfA(row(channelRow))), withText("App01 · Films"))
+            waitUntil(card(channelRow, 101), not(hasDescendant(withText("App01"))))
+            var rowHeight = 0
+            var descriptionHeight = 0
+            scenario.onActivity { activity ->
+                val channel = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
+                val text = channel.findViewById<TextView>(HomeR.id.home_content_item_description)
+                rowHeight = channel.height
+                descriptionHeight = text.height
+                assertTrue(descriptionHeight > 0)
+                assertEquals(2, text.minLines)
+                assertEquals(2, text.maxLines)
+                assertEquals(1, (0 until channel.childCount).count { channel.getChildAt(it).id == text.id })
+                assertNull(channel.findViewWithTag<View>("$source:101").findViewById<View>(HomeR.id.home_content_item_description))
+            }
+
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard(channelRow, 102)
+            waitUntil(description, allOf(withText(checkNotNull(programs[1].description)), withEffectiveVisibility(Visibility.VISIBLE)))
+            scenario.onActivity { activity ->
+                val channel = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
+                assertEquals(rowHeight, channel.height)
+                assertEquals(descriptionHeight, channel.findViewById<View>(HomeR.id.home_content_item_description).height)
+            }
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitForCard(channelRow, 103)
+            waitUntil(description, allOf(withText(""), withEffectiveVisibility(Visibility.INVISIBLE)))
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            waitForCard(channelRow, 102)
+            waitUntil(description, allOf(withText(checkNotNull(programs[1].description)), withEffectiveVisibility(Visibility.VISIBLE)))
+            press(KeyEvent.KEYCODE_DPAD_UP)
+            waitForCard("watch_next", 2)
+            waitUntil(description, allOf(withText(""), withEffectiveVisibility(Visibility.INVISIBLE)))
+            scenario.onActivity { activity ->
+                val channel = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows).findViewWithTag<ViewGroup>(channelRow)
+                assertEquals(rowHeight, channel.height)
+                assertEquals(descriptionHeight, channel.findViewById<View>(HomeR.id.home_content_item_description).height)
+                assertTrue(launcher.opened.isEmpty())
+            }
         }
     }
 

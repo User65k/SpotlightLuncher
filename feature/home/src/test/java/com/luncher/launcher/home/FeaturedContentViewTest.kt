@@ -3,6 +3,8 @@ package com.luncher.launcher.home
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
+import android.net.Uri
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
@@ -19,6 +21,8 @@ import com.luncher.domain.content.FakeContentArtwork
 import com.luncher.domain.content.FakeContentSettings
 import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.content.WatchNextType
+import com.luncher.launcher.content.UriContentArtwork
+import com.luncher.launcher.outside.OutsideCalls
 import com.luncher.launcher.testing.TV_1080P
 import com.luncher.launcher.testing.TV_SCREENS_IN_EVERY_LANGUAGE
 import org.junit.Assert.assertEquals
@@ -36,7 +40,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowChoreographer
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.time.Duration
+import java.lang.management.ManagementFactory
 import com.luncher.launcher.ui.R as UiR
 
 @RunWith(RobolectricTestRunner::class)
@@ -106,7 +115,7 @@ class FeaturedContentViewTest {
             assertEquals(minOf((220 * density).toInt(), (viewport * .4f).toInt()), view.headerHeight)
             assertEquals(viewport, view.measuredHeight)
             assertEquals((1920 * .7f).toInt(), view.artworkWidth)
-            assertEquals(view.measuredHeight, view.artworkHeight)
+            assertEquals((view.measuredHeight * .8f).toInt(), view.artworkHeight)
             assertEquals(View.GONE, view.visibility)
         }
     }
@@ -178,6 +187,31 @@ class FeaturedContentViewTest {
     }
 
     @Test
+    fun `wide artwork keeps its right edge flush with the screen instead of cropping it away`() {
+        val view = view()
+        val poster = Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.BLUE)
+            Canvas(this).drawRect(380f, 0f, 400f, 100f, android.graphics.Paint().apply { color = Color.RED })
+        }
+        try {
+            view.show(ContentProgram(1, "tv.movies", "", "movies://play"), "", poster, null)
+            FeaturedSamples.layout(view)
+            val image = render(view)
+            try {
+                assertEquals("the publisher's right edge must reach the screen edge", Color.RED,
+                    image.getPixel(view.width - 4, view.artworkHeight / 4))
+                assertEquals("below 80 percent of the screen only wallpaper remains", Color.TRANSPARENT,
+                    image.getPixel(view.width - 4, view.height * 85 / 100))
+            } finally {
+                image.recycle()
+            }
+        } finally {
+            view.clear()
+            poster.recycle()
+        }
+    }
+
+    @Test
     fun `left and bottom feather remove alpha instead of painting a solid background`() {
         val view = view()
         val poster = solid(Color.WHITE)
@@ -195,9 +229,15 @@ class FeaturedContentViewTest {
                 val middle = Color.alpha(transparent.getPixel(view.width * 55 / 100, y))
                 val right = Color.alpha(transparent.getPixel(x, y))
                 assertTrue("The left edge must feather continuously: $left, $middle, $right", left in 1..100 && middle in (left + 1)..254 && right == 255)
-                val lower = Color.alpha(transparent.getPixel(x, view.height * 85 / 100))
-                assertTrue("The bottom edge must feather, not end abruptly", lower in 1..254)
-                assertTrue(Color.alpha(transparent.getPixel(x, view.height - 1)) <= 3)
+                val margin = view.resources.getDimensionPixelSize(R.dimen.home_padding_vertical)
+                val bottom = view.artworkHeight - margin
+                val upper = Color.alpha(transparent.getPixel(x, bottom * 65 / 100))
+                val lower = Color.alpha(transparent.getPixel(x, bottom * 85 / 100))
+                assertTrue("The bottom edge must feather visibly before overscan: $upper, $lower", lower in 1 until upper && upper < 255)
+                for (line in bottom until view.height) {
+                    assertEquals("The fade must finish before overscan at $line", 0, Color.alpha(transparent.getPixel(x, line)))
+                    assertEquals(Color.MAGENTA, overWallpaper.getPixel(x, line))
+                }
                 assertEquals(Color.MAGENTA, overWallpaper.getPixel(view.width / 4, y))
                 val blended = overWallpaper.getPixel(view.width * 55 / 100, y)
                 assertEquals(255, Color.red(blended))
@@ -210,6 +250,89 @@ class FeaturedContentViewTest {
         } finally {
             view.clear()
             poster.recycle()
+        }
+    }
+
+    @Test
+    fun `focus frame hugs only the title source and logo including with optional rows and RTL text`() {
+        val poster = solid(Color.BLUE)
+        val logo = FeaturedSamples.logo()
+        try {
+            for (appLogo in listOf(logo, null)) for (title in listOf("Short film", "فيلم جديد")) {
+                val view = view()
+                try {
+                    view.show(FeaturedSamples.program.copy(title = title), "Orbit TV", poster, appLogo)
+                    FeaturedSamples.layout(view)
+                    view.accent = Color.GREEN
+                    view.isFocusableInTouchMode = true
+                    assertTrue(view.requestFocusFromTouch())
+                    val frame = Rect()
+                    view.getFocusedRect(frame)
+                    val slide = currentSlide(view)
+                    val source = slide.findViewById<TextView>(R.id.home_featured_source)
+                    val heading = slide.findViewById<TextView>(R.id.home_featured_title)
+                    assertTrue(frame.top < source.top)
+                    assertTrue(frame.bottom > heading.bottom)
+                    assertTrue("$title: the frame $frame must hug text, not its half-screen text view", frame.right < view.width / 3)
+                    assertTrue("The frame must not surround the header's blank height", frame.height() < view.headerHeight / 2)
+                    for (id in listOf(R.id.home_featured_episode, R.id.home_featured_details, R.id.home_featured_description)) {
+                        val optional = slide.findViewById<View>(id)
+                        assertEquals(View.VISIBLE, optional.visibility)
+                        assertTrue("Optional rows stay below the focus frame", optional.top > frame.bottom)
+                    }
+                    if (appLogo != null) {
+                        val image = slide.findViewById<View>(R.id.home_featured_logo)
+                        assertTrue(frame.contains(image.left, image.top, image.right, image.bottom))
+                    }
+                    val image = render(view)
+                    try {
+                        val x = frame.centerX()
+                        assertEquals("The focused identity's bottom edge must actually draw", Color.GREEN, image.getPixel(x, frame.bottom))
+                        assertEquals("There must be no frame at the old wide header edge", Color.BLUE,
+                            image.getPixel(view.width - source.left, view.headerHeight / 2))
+                    } finally {
+                        image.recycle()
+                    }
+                } finally {
+                    view.clear()
+                }
+            }
+        } finally {
+            poster.recycle()
+            logo.recycle()
+        }
+    }
+
+    @Test
+    fun `drawing separate root artwork allocates nothing even during a crossfade`() {
+        val view = view()
+        val root = FeaturedArtworkView(view.context)
+        val width = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY)
+        val height = View.MeasureSpec.makeMeasureSpec(270, View.MeasureSpec.EXACTLY)
+        root.measure(width, height)
+        root.layout(0, 0, 480, 270)
+        view.placeArtworkIn(root)
+        val poster = solid(Color.WHITE)
+        val image = Bitmap.createBitmap(480, 270, Bitmap.Config.ARGB_8888)
+        try {
+            view.show(FeaturedSamples.program, "Orbit TV", poster, null)
+            FeaturedSamples.layout(view, 480, 220)
+            view.show(FeaturedSamples.program.copy(id = 5), "Other", poster, null)
+            advance(310)
+            val canvas = Canvas(image)
+            val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+            fun draw(): Long {
+                val start = threads.currentThreadAllocatedBytes
+                root.draw(canvas)
+                return threads.currentThreadAllocatedBytes - start
+            }
+            repeat(1_000) { draw() }
+            val perDraw = (0 until 500).sumOf { draw() }.toDouble() / 500
+            assertTrue("$perDraw bytes per artwork draw", perDraw < 16)
+        } finally {
+            view.clear()
+            poster.recycle()
+            image.recycle()
         }
     }
 
@@ -244,11 +367,25 @@ class FeaturedContentViewTest {
     }
 
     @Test
-    fun `artwork feathers behind the grid above wallpaper without being cut by grid scrolling`() {
+    fun `real decoded artwork fills from screen top and feathers behind the scrolling grid`() {
         // The real activity needs Choreographer to deliver its first layout.
         ShadowChoreographer.setPaused(false)
         val application = RuntimeEnvironment.getApplication() as HomeTestApplication
-        val poster = solid(Color.WHITE)
+        // The real loader must not add transparent letterboxing before Featured crops:
+        // it left a top gap and an abrupt bottom edge on the TV despite correct view bounds.
+        val original = solid(Color.WHITE)
+        val bytes = try {
+            ByteArrayOutputStream().use { output ->
+                assertTrue(original.compress(Bitmap.CompressFormat.PNG, 100, output))
+                output.toByteArray()
+            }
+        } finally { original.recycle() }
+        val uri = Uri.parse("android.resource://com.example.artwork/42")
+        shadowOf(application.contentResolver).registerInputStream(uri, ByteArrayInputStream(bytes))
+        val adapter = UriContentArtwork(application, OutsideCalls())
+        val decode = FutureTask { adapter.load(uri.toString(), 896, 720) { false } }
+        Thread(decode, "content-artwork-test").start()
+        val poster = checkNotNull(decode.get(5, TimeUnit.SECONDS))
         val program = FeaturedSamples.program.copy(posterUri = "content://sample/poster", watchNextType = WatchNextType.NEW)
         val graph = object : TestHomeGraph(application) {
             override val installedApps = FakeInstalledApps((1..30).map { app("app%02d".format(it)) })
@@ -276,26 +413,50 @@ class FeaturedContentViewTest {
             assertEquals(0, body.scrollY)
             assertEquals(body.height, header.height)
             assertEquals(header.headerHeight, grid.top)
-            val before = render(body, Color.MAGENTA)
+            val rootArtwork = home.findViewById<FeaturedArtworkView>(R.id.home_featured_artwork)
+            val root = rootArtwork.parent as ViewGroup
+            assertEquals(0, rootArtwork.top)
+            assertEquals(0, rootArtwork.left)
+            assertEquals(root.height, rootArtwork.height)
+            assertEquals((root.height * .8f).toInt(), header.artworkHeight)
+            assertTrue("Artwork is drawn before the top bar and body", root.indexOfChild(rootArtwork) < root.indexOfChild(body.parent as View))
+            val before = render(root, Color.MAGENTA)
             grid.scrollTo(0, 120)
-            val after = render(body, Color.MAGENTA)
+            val after = render(root, Color.MAGENTA)
             try {
-                val x = body.width - 4 // In the overscan margin, clear of tiles and text.
-                val y = body.height * 85 / 100
-                assertTrue(y > grid.top)
+                val x = root.width - 4 // Clear of tiles and text, including the top bar's gear.
+                assertEquals("The poster starts at screen pixel zero, behind the fixed bar", Color.WHITE, before.getPixel(x, 0))
+                val bottom = header.artworkHeight - home.resources.getDimensionPixelSize(R.dimen.home_padding_vertical)
+                val y = bottom * 85 / 100
+                assertTrue(y > body.top + grid.top)
                 val feather = before.getPixel(x, y)
                 assertEquals(255, Color.red(feather))
                 assertEquals(255, Color.blue(feather))
                 assertTrue("The poster must still contribute below the grid's top", Color.green(feather) in 1..254)
-                assertTrue("The bottom of the feather must reveal the wallpaper",
-                    Color.green(before.getPixel(x, body.height - 1)) <= 3)
-                for (line in grid.top until body.height) {
+                for (line in bottom until root.height) {
+                    assertEquals("Wallpaper must be fully visible before bottom overscan at $line", Color.MAGENTA, before.getPixel(x, line))
+                }
+                for (line in body.top + grid.top until root.height) {
                     assertEquals("Scrolling tiles must not move or clip the feather at $line",
                         before.getPixel(x, line), after.getPixel(x, line))
                 }
                 val tile = grid.getChildAt(0)
                 assertEquals("The grid must be drawn above the featured artwork", Color.BLUE,
-                    before.getPixel(grid.left + tile.left + tile.width / 2, grid.top + tile.top + tile.height / 2))
+                    before.getPixel(body.left + grid.left + tile.left + tile.width / 2, body.top + grid.top + tile.top + tile.height / 2))
+                body.scrollTo(0, 120)
+                assertEquals(-120f, rootArtwork.translationY)
+                body.scrollTo(0, 0)
+                graph.contentSettings.save(ContentPreferences())
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(View.INVISIBLE, rootArtwork.visibility)
+                assertEquals(0, grid.top)
+                assertEquals(body.height, grid.height)
+                val cleared = render(root, Color.MAGENTA)
+                try {
+                    assertEquals("Clearing a slide clears its root artwork too", Color.MAGENTA, cleared.getPixel(x, 0))
+                } finally {
+                    cleared.recycle()
+                }
             } finally {
                 before.recycle()
                 after.recycle()

@@ -32,6 +32,8 @@ import java.time.Duration
 import java.util.Locale
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -68,10 +70,16 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
         val source = app("movies").launchable.packageName
         val programs = (1L..20L).map {
             ContentProgram(it, source, "A title that is deliberately too long to fit in a card $it", "intent:$it",
-                watchNextType = WatchNextType.CONTINUE, playbackPositionMillis = 15_000, durationMillis = 60_000)
+                watchNextType = WatchNextType.CONTINUE, playbackPositionMillis = 15_000, durationMillis = 60_000,
+                posterAspectRatio = when (it % 3) {
+                    1L -> 2f / 3f
+                    2L -> 16f / 9f
+                    else -> 1f
+                })
         }
         val catalog = ContentCatalog(programs, listOf(ContentChannel(1, source, "A channel",
-            programs.map { it.copy(watchNextType = null) })))
+            programs.map { it.copy(watchNextType = null,
+                description = if (it.id == 20L) null else "A channel item's description with enough detail to use the full width and wrap onto a second line when the TV has less room. ".repeat(4)) })))
         application.graph = object : TestHomeGraph(application) {
             override val installedApps = FakeInstalledApps((1..15).map { app("app%02d".format(it)) } + app("movies"))
             override val contentSettings = settings
@@ -137,6 +145,9 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
         val safe = RectF(32 * density, barBounds.bottom, activity.window.decorView.width - 32 * density,
             activity.window.decorView.height - 24 * density)
         for (row in activity.rows()) {
+            val rowHeight = row.height
+            val description = row.findViewById<TextView>(R.id.home_content_item_description)
+            if (row.cards.first().program.watchNextType != null) assertNull(description)
             for (card in listOf(row.cards.first(), row.cards.last(), row.cards.first())) {
                 card.requestFocus()
                 activity.settle()
@@ -144,13 +155,32 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
                 assertInside(screen, safe, "content card's focused zoom", bounds(card, 1.15f))
                 assertApart(screen, "top bar and focused content", barBounds, bounds(card, 1.15f))
                 assertEquals("the top bar is fixed", barBounds, bounds(bar))
+                assertEquals("focus changes reserve the same row height", rowHeight, row.height)
+                val image = card.findViewById<ImageView>(R.id.home_content_artwork)
+                assertTrue("published artwork proportions survive pixel rounding",
+                    kotlin.math.abs(image.width - image.height * card.program.posterAspectRatio!!) <= 2f)
+                assertTrue(image.height <= activity.resources.getDimensionPixelSize(R.dimen.home_content_poster_max_height))
                 val title = card.findViewById<TextView>(R.id.home_content_title)
                 assertTrue("one ellipsized line, not clipped vertically", title.layout.height <= title.height - title.totalPaddingTop - title.totalPaddingBottom)
+                description?.let {
+                    if (card.program.description == null) {
+                        assertEquals(View.INVISIBLE, it.visibility)
+                        assertEquals("", it.text.toString())
+                    } else {
+                        assertEquals(View.VISIBLE, it.visibility)
+                        assertEquals(card.program.description, it.text.toString())
+                        assertTrue("no more than two full lines", it.layout.lineCount <= 2 &&
+                            it.layout.height <= it.height - it.totalPaddingTop - it.totalPaddingBottom)
+                        assertInside(screen, safe, "focused channel description", bounds(it))
+                    }
+                }
                 assertEquals(View.LAYOUT_DIRECTION_LTR, body.layoutDirection)
                 if (card.program.watchNextType != null) {
-                    val image = card.findViewById<ImageView>(R.id.home_content_artwork)
                     val progress = card.findViewById<ProgressBar>(R.id.home_content_progress)
                     assertInside(screen, bounds(image), "playback progress", bounds(progress))
+                    assertEquals(bounds(image).left, bounds(progress).left)
+                    assertEquals(bounds(image).right, bounds(progress).right)
+                    assertEquals(bounds(image).bottom, bounds(progress).bottom)
                     assertEquals(2_500, progress.progress)
                 }
             }
@@ -158,5 +188,12 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
         activity.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0).requestFocus()
         activity.settle()
         assertEquals(0, body.scrollY)
+        for (row in activity.rows()) {
+            row.findViewById<TextView>(R.id.home_content_item_description)?.let {
+                assertEquals(View.INVISIBLE, it.visibility)
+                assertEquals("", it.text.toString())
+            }
+        }
+        assertFalse(body.contentHasFocus)
     }
 }

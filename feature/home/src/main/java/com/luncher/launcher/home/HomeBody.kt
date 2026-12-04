@@ -31,6 +31,12 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         rows = findViewById(R.id.home_content_rows)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        featured.placeArtworkIn(rootView.findViewById(R.id.home_featured_artwork))
+        featured.scrollArtwork(scrollY)
+    }
+
     /** The tile from which Down left the grid, or its last remaining tile after an app change. */
     fun returnToGrid(): View? {
         for (i in 0 until tiles.childCount) {
@@ -142,6 +148,7 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         super.onScrollChanged(l, t, oldl, oldt)
         // Ancestor scrolling changes a Frosted tile's backdrop and the menu/picker's tile place.
         tiles.windowMoved()
+        featured.scrollArtwork(t)
         scrolled?.invoke(t)
     }
 

@@ -16,6 +16,7 @@ class FakeContentSettings(var preferences: ContentPreferences = ContentPreferenc
             watchNextTypes = preferences.watchNextTypes.toSet(),
             channelOverrides = preferences.channelOverrides.toMap(),
             channelOrder = preferences.channelOrder.toList(),
+            dismissedPrograms = preferences.dismissedPrograms.toSet(),
         )
         if (next == this.preferences) return
         this.preferences = next

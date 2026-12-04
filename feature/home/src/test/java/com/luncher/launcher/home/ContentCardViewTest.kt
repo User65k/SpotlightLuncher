@@ -1,16 +1,25 @@
 package com.luncher.launcher.home
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
+import android.widget.TextView
 import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.FakeContentLauncher
 import com.luncher.domain.content.WatchNextType
 import com.luncher.launcher.testing.TV_1080P
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,8 +27,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -29,11 +40,11 @@ class ContentCardViewTest {
     private val program = ContentProgram(1, "tv.movies", "A film", "movies://play/1",
         watchNextType = WatchNextType.CONTINUE, playbackPositionMillis = 15_000, durationMillis = 60_000)
 
-    private fun card(program: ContentProgram = this.program): ContentCardView {
+    private fun card(program: ContentProgram = this.program, graph: HomeGraph? = null): ContentCardView {
         val context = RuntimeEnvironment.getApplication()
-        return ContentCardView(context, program, "Movies", TestHomeGraph(context), Handler(Looper.getMainLooper())).apply {
+        return ContentCardView(context, program, "Movies", graph ?: TestHomeGraph(context), Handler(Looper.getMainLooper())).apply {
             accent(Color.GREEN)
-            measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            measure(View.MeasureSpec.makeMeasureSpec(preferredWidth, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             layout(0, 0, measuredWidth, measuredHeight)
         }
@@ -113,15 +124,136 @@ class ContentCardViewTest {
         val card = card()
         val image = card.findViewById<ImageView>(R.id.home_content_artwork)
         val progress = card.findViewById<ProgressBar>(R.id.home_content_progress)
-        assertEquals(card.measuredHeight, card(program.copy(watchNextType = null)).measuredHeight)
+        val withoutProgress = card(program.copy(durationMillis = 0))
+        assertEquals(card.measuredWidth, withoutProgress.measuredWidth)
+        assertEquals(card.measuredHeight, withoutProgress.measuredHeight)
         assertEquals(image.width * 9 / 16, image.height)
-        assertTrue(progress.left > image.left)
-        assertTrue(progress.right < image.right)
+        assertEquals(image.left, progress.left)
+        assertEquals(image.right, progress.right)
         assertTrue(progress.top > image.height / 2)
-        assertTrue(progress.bottom < image.bottom)
+        assertEquals(image.bottom, progress.bottom)
+        val poster = image.parent as FrameLayout
+        assertEquals(poster, progress.parent)
+        assertTrue("poster and progress share one rounded clip", poster.clipToOutline)
+        // View sets its background's bounds during the first draw, not during layout.
+        poster.draw(Canvas())
+        val outline = Outline()
+        poster.background.getOutline(outline)
+        val rect = Rect()
+        assertTrue(outline.getRect(rect))
+        assertEquals(Rect(0, 0, poster.width, poster.height), rect)
+        assertEquals(8 * card.resources.displayMetrics.density, outline.radius, 0f)
         assertEquals(card.resources.getDimensionPixelSize(R.dimen.home_content_progress_height), progress.height)
         card.showArtwork(null)
         card.clearArtwork()
         assertEquals(View.VISIBLE, progress.visibility)
+    }
+
+    @Test
+    fun `published poster proportions fit inside bounded cards instead of cropping to landscape`() {
+        for (ratio in listOf(16f / 9f, 4f / 3f, 3f / 2f, 1f, 2f / 3f, 3f / 4f, 9f / 16f, 2.39f)) {
+            val card = card(program.copy(posterAspectRatio = ratio))
+            val image = card.findViewById<ImageView>(R.id.home_content_artwork)
+            assertTrue("ratio=$ratio has the published shape within pixel rounding",
+                kotlin.math.abs(image.width - image.height * ratio) <= maxOf(1f, ratio))
+            assertTrue(image.height <= card.resources.getDimensionPixelSize(R.dimen.home_content_poster_max_height))
+            assertTrue(card.width <= card.resources.getDimensionPixelSize(R.dimen.home_content_card_width))
+            assertEquals(ImageView.ScaleType.FIT_CENTER, image.scaleType)
+        }
+        val portrait = card(program.copy(posterAspectRatio = 2f / 3f))
+        assertTrue(portrait.artworkHeight > portrait.artworkWidth)
+        assertTrue(portrait.width < card().width)
+    }
+
+    @Test
+    fun `missing and invalid poster shapes retain the landscape fallback`() {
+        val fallback = card()
+        for (ratio in listOf(null, 0f, -1f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            val card = card(program.copy(posterAspectRatio = ratio))
+            assertEquals(fallback.width, card.width)
+            assertEquals(fallback.artworkWidth, card.artworkWidth)
+            assertEquals(fallback.artworkHeight, card.artworkHeight)
+        }
+    }
+
+    @Test
+    fun `channel cards keep source names accessible without repeating them below every title`() {
+        val channel = card(program.copy(watchNextType = null))
+        val labels = (0 until channel.childCount).mapNotNull { channel.getChildAt(it) as? TextView }
+        assertEquals(listOf(program.title), labels.map { it.text.toString() })
+        assertTrue(channel.contentDescription.toString().contains("Movies"))
+        val watchNext = card()
+        assertEquals(listOf(program.title, "Movies"), (0 until watchNext.childCount)
+            .mapNotNull { (watchNext.getChildAt(it) as? TextView)?.text?.toString() })
+    }
+
+    @Test
+    fun `short OK opens the program once and never long clicks`() {
+        for (key in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) {
+            val graph = TestHomeGraph(RuntimeEnvironment.getApplication())
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            try {
+                val card = card(graph = graph)
+                controller.get().setContentView(card)
+                card.requestFocus()
+                var held = 0
+                card.setOnLongClickListener { held++; true }
+                assertTrue(card.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+                assertTrue((graph.contentLauncher as FakeContentLauncher).opened.isEmpty())
+                assertTrue(card.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                assertEquals(listOf(program), (graph.contentLauncher as FakeContentLauncher).opened)
+                assertEquals(0, held)
+            } finally {
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun `long OK long clicks once and its release cannot play even before a menu takes focus`() {
+        val graph = TestHomeGraph(RuntimeEnvironment.getApplication())
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val card = card(graph = graph)
+            controller.get().setContentView(card)
+            card.requestFocus()
+            var held = 0
+            card.setOnLongClickListener { held++; true }
+            assertTrue(ViewConfiguration.getLongPressTimeout() > 360)
+            card.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(360))
+            assertEquals(1, held)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertEquals("Android's original long press was cancelled", 1, held)
+            assertTrue(card.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER)))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue((graph.contentLauncher as FakeContentLauncher).opened.isEmpty())
+            assertFalse(card.isPressed)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun `detaching a pressed card cancels its pending hold`() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val card = card()
+            val parent = FrameLayout(controller.get()).apply { addView(card) }
+            controller.get().setContentView(parent)
+            card.requestFocus()
+            var held = 0
+            card.setOnLongClickListener { held++; true }
+            card.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+            parent.removeView(card)
+            // Deliberately keep the pressed flag: detaching must cancel the runnable itself.
+            card.isPressed = true
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertEquals(0, held)
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 }

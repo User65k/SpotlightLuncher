@@ -3,9 +3,9 @@
 Luncher's store listing: its name, descriptions, the changes of each version, and its images.
 F-Droid shows it on Luncher's page, reading it from the repository at each release's tag; Google
 Play takes the same files, uploaded by hand or with fastlane's `supply`. The root
-[`README.md`](../README.md) shows the same screenshots too, under a wider cut of the feature
-graphic ([below](#icon-banner-and-feature-graphic)). Nothing
-here is part of the build.
+[`README.md`](../README.md) uses separate screenshots of this fork in
+[`docs/images/screenshots/`](../docs/images/screenshots/), under a wider cut of the feature
+graphic ([below](#icon-banner-and-feature-graphic)). Nothing here is part of the build.
 
 ```
 metadata/android/en-US/

@@ -128,9 +128,10 @@ state, and ports for listings (`TvContent`), URI artwork (`ContentArtwork`), pub
 logos or icons (`ContentSourceImages`), safe playback launches (`ContentLauncher`) and the user's
 controls (`ContentSettings`). Listings and images are slow reads in jobs, with a cancellation
 predicate. `ContentProgram` optionally carries a logo URI, description, episode title, season and
-episode display numbers, release date and public content ID, alongside playback duration. The
-content ID identifies copies within a publishing package; row IDs belong to separate provider
-tables. `isEpisode` preserves the published episode type even when the optional labels are
+episode display numbers, release date and public content ID, alongside playback duration.
+`posterAspectRatio` is an optional positive poster width/height ratio; unknown metadata is null,
+leaving the UI's default 16:9 shape. The content ID identifies copies within a publishing package;
+row IDs belong to separate provider tables. `isEpisode` preserves the published episode type even when the optional labels are
 missing. Display numbers stay strings because publishers may use labels rather than digits;
 dates stay as published.
 `TvContent.refresh` rechecks access after a permission change or an explicit retry and notifies
@@ -145,6 +146,13 @@ for that channel: its siblings and future channels remain excluded. No catalog l
 migrates or discards those legacy choices. None of these controls writes another app's content
 or changes the stock launcher's configuration.
 
+`dismissedPrograms` stores local removals as `DismissedProgram` keys. `ContentProgram.dismissal()`
+uses the package, whether `watchNextType` is present (Watch Next rather than preview), and the
+nonblank public content ID; without one, it uses the exact intent URI instead. Only one identity
+field is set, and neither is trimmed or interpreted. This survives republished row IDs and, with
+a content ID, changed actions; fallback removals require the same action. All channel copies with
+the same key are removed, without hiding another app's content or its Watch Next counterpart.
+
 `ContentSources` derives Watch Next's actual publishers from the unfiltered catalog, not the
 installed app list. `contentSourceNames` supplies device labels, deduplicating launcher activities
 without home-screen renames; publishers with no launchable activity use their package names.
@@ -153,8 +161,8 @@ the settings. `movedChannel` exchanges adjacent published rows without wrapping,
 identities in storage, and appends new channels in default order.
 
 `contentRows` applies those controls, excludes hidden source apps and Luncher itself as told by
-the screen, rejects empty titles/actions and cross-owner channel cards, removes duplicates and
-omits empty rows. Watch Next comes first, most recently engaged first; channels follow the saved
+the screen, rejects empty titles/actions and cross-owner channel cards, filters local dismissals,
+removes duplicates and omits empty rows. Watch Next comes first, most recently engaged first; channels follow the saved
 order, then source name and id for new channels, their cards by descending published weight. At most 12 rows and 20 cards per row
 bound the rendered catalog. Models may hold more: the adapter also bounds what it reads.
 
@@ -163,11 +171,14 @@ type are enabled, in descending engagement time then id. Independently, enabled 
 append at most four eligible entries each, in saved channel order (package and id for new
 channels), with cards by descending published weight then id. Both sources require a title,
 action, publisher and poster or thumbnail, and apply their own source/channel controls and the
-screen's hidden/own package exclusions. Channel entries do not consume the ten-release limit.
+screen's hidden/own package exclusions. Both sources filter local dismissals before their limits.
+Channel entries do not consume the ten-release limit.
 
 Channel candidates exclude copies already in enabled, usable Watch Next content, before its row
-cap and without requiring its artwork. Matching is package-scoped: public content IDs when both
-exist, otherwise the action or, for non-episodes, the trimmed case-insensitive title. Different
+cap and without requiring its artwork. Dismissed Watch Next entries remain in this blocker set:
+removing a Continue card must not immediately recommend another episode of its show. Matching is
+package-scoped: public content IDs when both exist, otherwise the action or, for non-episodes,
+the trimmed case-insensitive title. Different
 explicit IDs keep same-title films distinct. The published episode type or an episode title,
 season or episode number identifies an episode; a matching show title on either side then
 excludes every channel episode or series card of that show. This depends on the publisher supplying consistent show titles. Copies across

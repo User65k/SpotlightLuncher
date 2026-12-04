@@ -1,6 +1,7 @@
 package com.luncher.launcher.home
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -133,10 +134,13 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
         val header = home.findViewById<FeaturedContentView>(R.id.home_featured)
         val grid = home.findViewById<AppTilesView>(R.id.home_apps)
         val column = home.findViewById<LinearLayout>(R.id.home_content_rows)
+        val artwork = home.findViewById<FeaturedArtworkView>(R.id.home_featured_artwork)
         val originalBar = bounds(bar)
         val originalBody = bounds(body)
         val originalHeight = grid.height
         assertEquals(View.GONE, header.visibility)
+        assertEquals(View.INVISIBLE, artwork.visibility)
+        assertFalse(artwork.isFocusable)
         assertEquals(0, grid.top)
         assertEquals(body.height, originalHeight)
         settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
@@ -156,6 +160,13 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
             assertEquals("caption height on $screen, $alignment", expectedHeight, header.headerHeight)
             assertEquals("artwork fills the body on $screen, $alignment", body.height, header.height)
             assertEquals(body.width, header.width)
+            val artworkBounds = bounds(artwork)
+            assertEquals("artwork starts at screen top, behind the fixed bar on $screen", 0f, artworkBounds.top)
+            assertEquals(0f, artworkBounds.left)
+            assertEquals(originalBody.right, artworkBounds.right)
+            assertEquals(originalBody.bottom, artworkBounds.bottom)
+            assertEquals((artwork.height * .8f).toInt(), header.artworkHeight)
+            assertEquals(View.VISIBLE, artwork.visibility)
             assertEquals(0, header.left)
             assertEquals(0, header.top)
             assertEquals(header.headerHeight, grid.top)
@@ -185,6 +196,7 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
                 assertZoomShown(screen, "content card below featured", card, 1.15f)
                 assertApart(screen, "fixed top bar and focused content", originalBar, bounds(card, 1.15f))
                 assertEquals(originalBar, bounds(bar))
+                assertEquals(-body.scrollY.toFloat(), artwork.translationY)
                 assertEquals(body.height, column.top)
             }
         }
@@ -194,6 +206,7 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
         home.settle()
         assertSame(tile, home.window.decorView.findFocus())
         assertEquals(0, body.scrollY)
+        assertEquals(0f, artwork.translationY, 0f)
         assertEquals(originalBody, bounds(body))
         assertEquals(View.VISIBLE, header.visibility)
         assertCaptionsFit(header)
@@ -222,12 +235,23 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
                 assertTrue("caption line exceeds its width on $screen", layout.getLineMax(line) <= width + .5f)
             }
         }
+        val frame = Rect()
+        header.getFocusedRect(frame)
+        val title = slide.findViewById<TextView>(R.id.home_featured_title)
+        assertTrue("focus stays in the caption header on $screen", frame.top >= 0 && frame.bottom <= header.headerHeight)
+        assertTrue("focus includes the title height on $screen", frame.top <= title.top && frame.bottom >= title.bottom)
+        assertTrue("focus excludes the wide artwork on $screen", frame.right < header.width * .75f)
+        for (id in intArrayOf(R.id.home_featured_episode, R.id.home_featured_details, R.id.home_featured_description)) {
+            val optional = slide.findViewById<View>(id)
+            if (optional.visibility == View.VISIBLE) assertTrue("focus excludes optional rows on $screen", frame.bottom < optional.top)
+        }
         val logo = slide.findViewById<ImageView>(R.id.home_featured_logo)
         if (logo.visibility == View.VISIBLE) {
             val captions = bounds(header).apply { bottom = top + header.headerHeight }
             assertInside(screen, captions, "featured source logo", bounds(logo))
             val source = slide.findViewById<TextView>(R.id.home_featured_source)
             assertApart(screen, "source logo and name", bounds(logo), bounds(source))
+            assertTrue("focus contains the source logo on $screen", frame.contains(logo.left, logo.top, logo.right, logo.bottom))
         }
     }
 }

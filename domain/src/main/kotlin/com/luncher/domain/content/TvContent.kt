@@ -29,6 +29,8 @@ data class ContentProgram(
     val contentId: String? = null,
     /** Whether the publisher explicitly marks a TV episode; false also covers an unknown type. */
     val isEpisode: Boolean = false,
+    /** Published poster width/height ratio when known and positive; null leaves the UI's default. */
+    val posterAspectRatio: Float? = null,
 )
 
 data class ContentChannel(
@@ -59,7 +61,11 @@ interface TvContent {
     fun removeListener(listener: () -> Unit)
 }
 
-/** Decodes one untrusted local or remote artwork URI at display size, in a cancellable job. */
+/**
+ * Decodes one untrusted local or remote artwork URI in a cancellable job.
+ * The result preserves the picture's aspect ratio within the requested width and height, with
+ * each side at least one pixel and no added padding; consumers choose how to fit or crop it.
+ */
 interface ContentArtwork<Image> {
     fun load(uri: String, width: Int, height: Int, stopped: () -> Boolean): Image?
 }

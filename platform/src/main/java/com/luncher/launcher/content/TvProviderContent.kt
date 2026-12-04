@@ -222,6 +222,18 @@ class TvProviderContent internal constructor(
     }
 
     private class Row(private val cursor: Cursor) {
+        private fun posterAspectRatio(): Float? {
+            if (Build.VERSION.SDK_INT < 26) return null
+            return when (number("poster_art_aspect_ratio")) {
+                TvContract.PreviewPrograms.ASPECT_RATIO_16_9.toLong() -> 16f / 9f
+                TvContract.PreviewPrograms.ASPECT_RATIO_3_2.toLong() -> 3f / 2f
+                TvContract.PreviewPrograms.ASPECT_RATIO_4_3.toLong() -> 4f / 3f
+                TvContract.PreviewPrograms.ASPECT_RATIO_1_1.toLong() -> 1f
+                TvContract.PreviewPrograms.ASPECT_RATIO_2_3.toLong() -> 2f / 3f
+                else -> null
+            }
+        }
+
         fun text(column: String): String? = try {
             val index = cursor.getColumnIndex(column)
             if (index < 0 || cursor.isNull(index)) null else cursor.getString(index)?.takeIf { it.length <= MAX_TEXT }
@@ -255,6 +267,7 @@ class TvProviderContent internal constructor(
                 releaseDate = optionalText("release_date"),
                 contentId = optionalText("content_id"),
                 isEpisode = Build.VERSION.SDK_INT >= 26 && number("type") == TvContract.PreviewPrograms.TYPE_TV_EPISODE.toLong(),
+                posterAspectRatio = posterAspectRatio(),
             )
         }
     }
@@ -276,6 +289,7 @@ class TvProviderContent internal constructor(
             "_id", "package_name", "title", "intent_uri", "poster_art_uri", "thumbnail_uri", "searchable", "browsable",
             "last_playback_position_millis", "duration_millis", "logo_uri", "short_description", "long_description",
             "episode_title", "season_display_number", "episode_display_number", "release_date", "content_id", "type",
+            "poster_art_aspect_ratio",
         )
         val WATCH_COLUMNS = BASE_COLUMNS + arrayOf("watch_next_type", "last_engagement_time_utc_millis")
         val PREVIEW_COLUMNS = BASE_COLUMNS + arrayOf("channel_id", "weight")

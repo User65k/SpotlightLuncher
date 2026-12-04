@@ -190,6 +190,58 @@ class TvProviderContentTest {
     }
 
     @Test
+    fun `standard poster aspect ratios are read independently of program type in both tables`() {
+        val ratios = listOf(
+            TvContract.PreviewPrograms.ASPECT_RATIO_16_9 to 16f / 9f,
+            TvContract.PreviewPrograms.ASPECT_RATIO_3_2 to 3f / 2f,
+            TvContract.PreviewPrograms.ASPECT_RATIO_4_3 to 4f / 3f,
+            TvContract.PreviewPrograms.ASPECT_RATIO_1_1 to 1f,
+            TvContract.PreviewPrograms.ASPECT_RATIO_2_3 to 2f / 3f,
+        )
+        val programs = ratios.mapIndexed { index, (value, _) -> program(index + 1,
+            "poster_art_aspect_ratio" to value, "type" to TvContract.PreviewPrograms.TYPE_MOVIE,
+        ) } + program(6, "poster_art_aspect_ratio" to "4", "type" to TvContract.PreviewPrograms.TYPE_TV_EPISODE)
+        provider.data["watch_next_program"] = programs
+        provider.data["channel"] = listOf(mapOf(
+            "_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1,
+        ))
+        provider.data["preview_program"] = programs
+        val catalog = contentJob { adapter.read { false } }
+        for (entries in listOf(catalog.watchNext, catalog.channels.single().programs)) {
+            assertEquals((1L..6L).toList(), entries.map { it.id })
+            assertEquals(ratios.map { it.second } + 2f / 3f, entries.map { it.posterAspectRatio })
+            assertTrue(entries.all { it.posterAspectRatio!! > 0f })
+            assertEquals(listOf(false, false, false, false, false, true), entries.map { it.isEpisode })
+        }
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
+    fun `unknown missing null and malformed poster ratios stay absent without inferring from type in both tables`() {
+        val invalid = listOf<Any?>(null, "", "bad", "4.0", "2:3", "NaN", "Infinity", -1, 5, 99, 4_294_967_300L)
+        val programs = listOf(program(1, "type" to TvContract.PreviewPrograms.ASPECT_RATIO_2_3)) +
+            invalid.mapIndexed { index, value -> program(index + 2, "poster_art_aspect_ratio" to value,
+                "type" to TvContract.PreviewPrograms.ASPECT_RATIO_2_3) }
+        provider.data["watch_next_program"] = programs
+        provider.data["channel"] = listOf(mapOf(
+            "_id" to 10, "package_name" to "com.movies", "type" to "TYPE_PREVIEW", "searchable" to 1, "browsable" to 1,
+        ))
+        provider.data["preview_program"] = programs
+        val catalog = contentJob { adapter.read { false } }
+        for (entries in listOf(catalog.watchNext, catalog.channels.single().programs)) {
+            assertEquals((1L..programs.size.toLong()).toList(), entries.map { it.id })
+            assertTrue(entries.all { it.posterAspectRatio == null })
+        }
+        provider.columns = arrayOf("_id", "package_name", "title", "intent_uri", "searchable", "browsable",
+            "watch_next_type", "channel_id", "type")
+        val withoutColumn = contentJob { adapter.read { false } }
+        assertEquals(programs.size, withoutColumn.watchNext.size)
+        assertEquals(programs.size, withoutColumn.channels.single().programs.size)
+        assertTrue((withoutColumn.watchNext + withoutColumn.channels.single().programs).all { it.posterAspectRatio == null })
+        assertEquals(ContentAccess.AVAILABLE, adapter.access())
+    }
+
+    @Test
     fun `description falls back to long when short is missing null blank or too long`() {
         provider.data["watch_next_program"] = listOf(
             program(1, "long_description" to "First"),
@@ -232,6 +284,7 @@ class TvProviderContentTest {
         assertNull(program.releaseDate)
         assertNull(program.contentId)
         assertFalse(program.isEpisode)
+        assertNull(program.posterAspectRatio)
         assertEquals(ContentAccess.AVAILABLE, adapter.access())
     }
 
@@ -635,7 +688,7 @@ class TvProviderContentTest {
             TvContract.PreviewPrograms.COLUMN_LONG_DESCRIPTION, TvContract.PreviewPrograms.COLUMN_EPISODE_TITLE,
             TvContract.PreviewPrograms.COLUMN_SEASON_DISPLAY_NUMBER, TvContract.PreviewPrograms.COLUMN_EPISODE_DISPLAY_NUMBER,
             TvContract.PreviewPrograms.COLUMN_RELEASE_DATE, TvContract.PreviewPrograms.COLUMN_CONTENT_ID,
-            TvContract.PreviewPrograms.COLUMN_TYPE,
+            TvContract.PreviewPrograms.COLUMN_TYPE, TvContract.PreviewPrograms.COLUMN_POSTER_ART_ASPECT_RATIO,
         )
         val CHANNEL_COLUMNS = setOf(
             TvContract.Channels._ID, TvContract.Channels.COLUMN_PACKAGE_NAME, TvContract.Channels.COLUMN_DISPLAY_NAME,

@@ -62,6 +62,46 @@ class UriContentArtworkTest {
     }
 
     @Test
+    fun `landscape artwork stays tight within a portrait requested box`() {
+        assertTightImage(400, 200, 80, 120, 80, 40)
+        assertTightImage(400, 201, 80, 120, 80, 40)
+    }
+
+    @Test
+    fun `landscape artwork stays tight within a square requested box`() {
+        assertTightImage(400, 200, 80, 80, 80, 40)
+    }
+
+    @Test
+    fun `portrait artwork stays tight within a landscape requested box`() {
+        assertTightImage(200, 400, 120, 80, 40, 80)
+    }
+
+    @Test
+    fun `tight artwork keeps at least one pixel on each side`() {
+        assertTightImage(400, 1, 1, 80, 1, 1)
+        assertTightImage(1, 400, 80, 1, 1, 1)
+    }
+
+    private fun assertTightImage(sourceWidth: Int, sourceHeight: Int, width: Int, height: Int, expectedWidth: Int, expectedHeight: Int) {
+        val provider = AnotherApp.install()
+        val uri = provider.sends("poster-$sourceWidth-$sourceHeight", png(sourceWidth, sourceHeight)).toString()
+        val image = contentJob { adapter.load(uri, width, height) { false } }!!
+        assertTrue(image.width in 1..width)
+        assertTrue(image.height in 1..height)
+        assertEquals(expectedWidth, image.width)
+        assertEquals(expectedHeight, image.height)
+        for (x in 0 until image.width) {
+            assertEquals(Color.RED, image.getPixel(x, 0))
+            assertEquals(Color.RED, image.getPixel(x, image.height - 1))
+        }
+        for (y in 0 until image.height) {
+            assertEquals(Color.RED, image.getPixel(0, y))
+            assertEquals(Color.RED, image.getPixel(image.width - 1, y))
+        }
+    }
+
+    @Test
     fun `accepts Android resource streams without going to the network`() {
         val uri = android.net.Uri.parse("android.resource://com.example.artwork/42")
         org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStream(uri, ByteArrayInputStream(png()))
@@ -102,10 +142,12 @@ class UriContentArtworkTest {
     @Test
     fun `bounded memory cache evicts old images without recycling images still shown`() {
         val provider = AnotherApp.install()
-        val uri = provider.sends("poster", png()).toString()
+        val bytes = png(400, 400)
+        val uri = provider.sends("poster", bytes).toString()
         val first = contentJob { adapter.load(uri, 1_024, 1_024) { false } }!!
-        contentJob { adapter.load(provider.sends("second", png()).toString(), 1_024, 1_024) { false } }
-        contentJob { adapter.load(provider.sends("third", png()).toString(), 1_024, 1_024) { false } }
+        assertEquals(4 * 1024 * 1024, first.allocationByteCount)
+        assertNotNull(contentJob { adapter.load(provider.sends("second", bytes).toString(), 1_024, 1_024) { false } })
+        assertNotNull(contentJob { adapter.load(provider.sends("third", bytes).toString(), 1_024, 1_024) { false } })
         assertFalse(first.isRecycled)
         assertNull(adapter.load(uri, 1_024, 1_024) { false })
     }

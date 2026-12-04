@@ -34,7 +34,7 @@ platform/
     │   │   │   └── AndroidClock.kt                  Clock on the system time, settings and time broadcasts
     │   │   ├── content/
     │   │   │   ├── TvProviderContent.kt             TvContent: searchable, browsable Watch Next and preview listings, read only in a cancellable job
-    │   │   │   ├── PreferencesContentSettings.kt    ContentSettings: separate opt-ins, Watch Next filters, channel choices and row order
+    │   │   │   ├── PreferencesContentSettings.kt    ContentSettings: separate opt-ins, Watch Next filters, channel choices, row order and local program removals
     │   │   │   ├── UriContentArtwork.kt             ContentArtwork<Bitmap>: one bounded local or remote image per job, with a bounded memory cache
     │   │   │   ├── PackageManagerContentSourceImages.kt ContentSourceImages<Bitmap>: a publishing app's logo or icon fitted to a bounded square in a job
     │   │   │   └── AndroidContentLauncher.kt        ContentLauncher: a fresh VIEW intent restricted to the publishing package
@@ -183,6 +183,11 @@ Both program tables also supply `type`: `isEpisode` is true only for the standar
 `TYPE_TV_EPISODE`, even without episode display metadata. Other types, missing/null values and
 malformed numbers give false, without losing an otherwise readable program. This flag records
 only the published type, not an inference from episode labels; required-field checks stay unchanged.
+Both tables supply the standard API 26 `poster_art_aspect_ratio` column independently of `type`.
+Its five known enum values become positive width/height ratios in `posterAspectRatio`: 16:9,
+3:2, 4:3, 1:1 and 2:3. Missing columns, nulls, unknown values and malformed integers become null,
+leaving the UI's default 16:9 shape without losing the program. A program's `type` is never used
+to infer its artwork's shape.
 `content_id` is the publisher's public identity for copies of the same content, read from both
 Watch Next and preview programs and kept verbatim. Compare it only within the publishing package;
 the tables' `_id` values are independent row IDs, not shared content identities. AOSP's API 26
@@ -223,8 +228,16 @@ with `enabled` on an override. Invalid entries are skipped independently; a corr
 that field's default. Package and channel id stay separate, so publishers sharing an id cannot
 share a choice. The legacy `disabled_channel_sources` is retained across saves, with individual
 choices taking precedence in the domain rather than eagerly migrating an incomplete catalog.
-Saves copy the input collections, use `apply`, and notify each listener once only if the typed
-value changed.
+`dismissed_programs` is a JSON array of typed local-removal keys: `package` (a nonblank string),
+`watch_next` (a boolean identifying the provider table), and exactly one nonblank string identity,
+`content_id` or `intent_uri`. Null or absent unused identities are accepted; ambiguous identities,
+wrong types and malformed entries are skipped independently. A missing, corrupt or incorrectly
+typed array means no removals, without changing any other setting or migrating legacy choices.
+JSON preserves opaque identities including quotes, line breaks and slashes. The domain builds
+and matches these keys ([local removals](../domain/README.md#published-tv-content)); the adapter
+never updates or deletes provider rows.
+Saves copy the input collections, including the dismissal set, use `apply`, and notify each
+listener once only if the typed value changed.
 
 `AndroidContentLauncher` parses a card's untrusted intent URI, then rebuilds an `ACTION_VIEW`
 intent confined to its publisher. A supplied package or component pointing outside that owner,
@@ -269,8 +282,10 @@ Encoded bytes live only for that load. The picture library's structural `isWhole
 those bytes before decoding, guarding old decoders against damaged PNGs without making a file.
 Bounds are read first, then `BitmapFactory.inSampleSize` bounds decoded dimensions and pixels
 before allocation. A stoppable stream cancels decoding at its next read. The result is drawn
-into an ARGB_8888 bitmap at the requested display size, preserving aspect ratio with transparent
-bars; the intermediate bitmap is recycled. Invalid sources and failures return null. These
+into a tight ARGB_8888 bitmap preserving the source aspect ratio within the requested width and
+height, each side at least one pixel. No transparent padding is added: card and logo views fit
+it, while Featured center-crops it. The intermediate bitmap is recycled. Invalid sources and
+failures return null. These
 listings' small images do not use the picture library's file-based orientation or working-copy
 pipeline, and leave no files to accumulate. `:app`'s `ContentArtworkPolicyTest` guards the merged
 manifest's HTTP opt-in; its instrumented `ContentArtworkTest` decodes a bounded loopback HTTP

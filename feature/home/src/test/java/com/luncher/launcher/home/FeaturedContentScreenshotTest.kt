@@ -61,6 +61,10 @@ class FeaturedContentScreenshotTest {
                 shadowOf(Looper.getMainLooper()).idle()
             }
             val home = controller.get()
+            val artwork = home.findViewById<FeaturedArtworkView>(R.id.home_featured_artwork)
+            val body = home.findViewById<HomeBody>(R.id.home_body)
+            check(artwork.top == 0 && artwork.height == body.top + body.height)
+            check(artwork.visibility == View.VISIBLE)
             if (featuredFocused) {
                 val tile = home.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0)
                 tile.requestFocusFromTouch()

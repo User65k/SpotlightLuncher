@@ -10,11 +10,13 @@ fun featuredPrograms(
         program.packageName !in excludedPackages && program.title.isNotBlank() && program.intentUri.isNotBlank()
     fun artwork(program: ContentProgram) = !program.posterUri.isNullOrBlank() || !program.thumbnailUri.isNullOrBlank()
 
-    // Don't let the row's card cap or missing artwork bring watched content back as a recommendation.
+    // Keep dismissed Watch Next entries as blockers too: removing Continue must not re-feature its show.
     val watchNext = if (preferences.watchNextEnabled) catalog.watchNext.filter {
         usable(it) && it.packageName !in preferences.disabledWatchNextSources && it.watchNextType in preferences.watchNextTypes
     } else emptyList()
-    val featured = watchNext.filter { it.watchNextType == WatchNextType.NEW && artwork(it) }
+    val featured = watchNext.filter {
+        it.watchNextType == WatchNextType.NEW && artwork(it) && it.dismissal() !in preferences.dismissedPrograms
+    }
         .distinctBy { it.packageName to it.id }
         .sortedWith(compareByDescending<ContentProgram> { it.lastEngagementTime }.thenBy { it.id })
         .take(MAX_FEATURED_PROGRAMS).toMutableList()
@@ -22,7 +24,9 @@ fun featuredPrograms(
     if (preferences.channelsEnabled) {
         for (channel in orderedChannels(catalog.channels, preferences.channelOrder, emptyMap())) {
             if (!preferences.channelEnabled(channel.identity) || channel.packageName in excludedPackages) continue
-            val candidates = channel.programs.filter { usable(it) && artwork(it) && it.packageName == channel.packageName }
+            val candidates = channel.programs.filter {
+                usable(it) && artwork(it) && it.packageName == channel.packageName && it.dismissal() !in preferences.dismissedPrograms
+            }
                 .distinctBy { it.id }
                 .sortedWith(compareByDescending<ContentProgram> { it.weight }.thenBy { it.id })
             var added = 0

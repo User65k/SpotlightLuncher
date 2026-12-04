@@ -4,6 +4,7 @@ import android.content.Context
 import com.luncher.domain.content.ChannelId
 import com.luncher.domain.content.ContentPreferences
 import com.luncher.domain.content.ContentSettings
+import com.luncher.domain.content.DismissedProgram
 import com.luncher.domain.content.WatchNextType
 import org.json.JSONArray
 import org.json.JSONException
@@ -30,6 +31,7 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
                 id to enabled
             }.toMap(),
             channelOrder = objects(stored["channel_order"]).mapNotNull { it.channel() }.distinct(),
+            dismissedPrograms = objects(stored["dismissed_programs"]).mapNotNull { it.dismissal() }.toSet(),
             watchNextTypes = if (types == null) WatchNextType.entries.toSet() else
                 WatchNextType.entries.filterTo(linkedSetOf()) { it.name in types },
         ).also { current = it }
@@ -43,6 +45,7 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
             watchNextTypes = preferences.watchNextTypes.toSet(),
             channelOverrides = preferences.channelOverrides.toMap(),
             channelOrder = preferences.channelOrder.toList(),
+            dismissedPrograms = preferences.dismissedPrograms.toSet(),
         )
         if (value == read()) return
         current = value
@@ -56,6 +59,7 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
                 id.json().put("enabled", enabled)
             }).toString())
             .putString("channel_order", JSONArray(value.channelOrder.map { it.json() }).toString())
+            .putString("dismissed_programs", JSONArray(value.dismissedPrograms.map { it.json() }).toString())
             .apply()
         listeners.toList().forEach { it() }
     }
@@ -76,5 +80,23 @@ class PreferencesContentSettings(context: Context) : ContentSettings {
         return if (owner.isBlank() || id.toLong() < 0) null else ChannelId(owner, id.toLong())
     }
 
+    private fun JSONObject.dismissal(): DismissedProgram? {
+        val owner = (opt("package") as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val watchNext = opt("watch_next") as? Boolean ?: return null
+        val identity = opt("content_id")
+        val action = opt("intent_uri")
+        // Exactly one typed, nonblank identity; never coerce numbers or objects into strings.
+        return when {
+            identity is String && identity.isNotBlank() && (action == null || action == JSONObject.NULL) ->
+                DismissedProgram(owner, watchNext, contentId = identity)
+            action is String && action.isNotBlank() && (identity == null || identity == JSONObject.NULL) ->
+                DismissedProgram(owner, watchNext, intentUri = action)
+            else -> null
+        }
+    }
+
     private fun ChannelId.json(): JSONObject = JSONObject().put("package", packageName).put("id", id)
+
+    private fun DismissedProgram.json(): JSONObject = JSONObject().put("package", packageName)
+        .put("watch_next", watchNext).put("content_id", contentId).put("intent_uri", intentUri)
 }

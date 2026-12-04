@@ -30,15 +30,20 @@
     <dimen name="home_menu_entry_padding">16dp</dimen>
     <dimen name="home_menu_icon_gap">16dp</dimen>
     <dimen name="home_menu_gap">12dp</dimen>
-    <!-- Optional content below the app grid: landscape artwork, space between cards, a frame,
-         and room above the cards for their 1.15 focus zoom (the bottom uses home_padding_vertical). -->
+    <!-- Content artwork fits its published proportions inside this box, plus the card's frame.
+         Portrait posters stay bounded; neighboring cards align their captions at the bottom. -->
     <dimen name="home_content_card_width">160dp</dimen>
+    <dimen name="home_content_poster_max_height">112dp</dimen>
+    <!-- Space between cards, their frame, focus-zoom clearance and the smaller inter-row gap.
+         Zoom room plus the row gap also keeps the last focused card inside vertical overscan. -->
     <dimen name="home_content_gap">32dp</dimen>
     <dimen name="home_content_frame">2dp</dimen>
     <dimen name="home_content_zoom_room">24dp</dimen>
-    <!-- Playback progress inset within Watch Next artwork, clear of its rounded corners. -->
+    <!-- Shared heading-to-cards gap for Watch Next and app channels; bottom zoom room stays larger. -->
+    <dimen name="home_content_heading_gap">8dp</dimen>
+    <dimen name="home_content_row_gap">16dp</dimen>
+    <!-- Playback progress touches the poster's bottom and sides, under its rounded clip. -->
     <dimen name="home_content_progress_height">3dp</dimen>
-    <dimen name="home_content_progress_inset">8dp</dimen>
     <!-- Decorative Watch Next header; caption uses :ui's screen_padding_horizontal. -->
     <dimen name="home_featured_max_height">220dp</dimen>
     <dimen name="home_featured_caption_inset">12dp</dimen>

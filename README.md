@@ -21,14 +21,17 @@
 
 | | |
 |---|---|
-| ![The home screen](fastlane/metadata/android/en-US/images/tvScreenshots/1.png) | ![An app's menu](fastlane/metadata/android/en-US/images/tvScreenshots/2.png) |
-| Your apps, the time and the date | Hold OK on an app for more options |
-| ![The settings](fastlane/metadata/android/en-US/images/tvScreenshots/3.png) | ![The appearance settings](fastlane/metadata/android/en-US/images/tvScreenshots/4.png) |
-| Settings | Customize your home screen appearance |
-| ![The background settings](fastlane/metadata/android/en-US/images/tvScreenshots/5.png) | ![Adding a picture from a folder](fastlane/metadata/android/en-US/images/tvScreenshots/6.png) |
-| Pick a wallpaper, and dim or blur it | Add pictures to Luncher's gallery |
-| ![Choosing a tile's banner](fastlane/metadata/android/en-US/images/tvScreenshots/7.png) | ![The light mode](fastlane/metadata/android/en-US/images/tvScreenshots/8.png) |
-| Give any app a banner of your own | Pick an accent color and a theme |
+| ![The home screen](docs/images/screenshots/home.png) | ![The Featured slideshow](docs/images/screenshots/featured.png) |
+| Your apps over a custom wallpaper | Featured picks from Watch Next and app channels |
+| ![Watch Next](docs/images/screenshots/watch-next.png) | ![App channels](docs/images/screenshots/channels.png) |
+| Continue watching with playback progress | Channel recommendations with details for the focused item |
+| ![A content card's menu](docs/images/screenshots/content-menu.png) | ![An app's menu](docs/images/screenshots/app-menu.png) |
+| Hold OK to remove a recommendation from Luncher's list | Hold OK on an app for more options |
+| ![The settings](docs/images/screenshots/settings.png) | ![The background editor](docs/images/screenshots/background.png) |
+| Settings and optional TV content | Pick a wallpaper, and dim or blur it |
+
+Screenshots show this fork with optional TV content enabled. Third-party app logos, posters and
+wallpaper shown in them are not covered by Luncher's MIT license.
 
 ## Features
 
@@ -79,6 +82,18 @@ Next episode, New, and Watchlist filters, and shows playback progress when the a
 duration. Both features are off by default, and require Android 8.0 or newer with a compatible
 TV listings provider.
 
+Content cards keep the publisher's poster proportions, including narrow portrait posters, without
+cropping them to landscape. Channel headings identify the source app instead of repeating it under
+every card. A two-line area below the channel row shows only the focused card's description and
+clears when focus leaves, without moving the row.
+
+Hold **OK** on a Watch Next or channel card and choose **Remove from list** to hide it. Luncher
+remembers the removal locally; it does not change the source app's lists or TV listings. Matching
+copies across that app's channels are hidden together, but a channel removal does not hide its
+Watch Next copy. Removed items are also excluded from Featured. Removing a Continue watching
+card does not make its show return as a channel recommendation in Featured while it remains in
+enabled Watch Next content.
+
 The Featured slideshow above the app grid shows Watch Next new releases while its **New**
 filter is enabled, plus up to four picks from each enabled app channel. Channel picks exclude
 content already in Watch Next; for a show, no other episode is featured while one is in Watch
@@ -86,9 +101,12 @@ Next. Channel picks also work with Watch Next off. Each slide shows the publishi
 and available details. Press **Up** from the first app row
 to focus it, **Left/Right** to browse, and **OK** to open the shown content. **Down** returns to
 the app you left; **Up** reaches settings. It advances every 10 seconds when not focused, without
-taking focus from your apps. Artwork fades into your wallpaper at the left and underneath the
-app grid. Nothing is shown or reserved while the first poster and branding load in the background.
-The slideshow respects the same source filters and hidden apps; its header scrolls away as you
+taking focus from your apps. Artwork starts at the screen's top behind the clock and settings,
+fading into your wallpaper at the left and underneath the app grid, fully transparent before
+the TV's bottom margin.
+The focus outline surrounds only the source branding and title, not the description. Nothing is
+shown or reserved while the first poster and branding load in the background. The slideshow
+respects the same source filters and hidden apps; its captions and artwork scroll away as you
 move down to the content rows.
 
 Only content the source apps publish and make readable can appear. This is not access to a

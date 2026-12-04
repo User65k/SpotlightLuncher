@@ -26,7 +26,7 @@ feature/home/
     │   │   ├── OutlinedTextView.kt  a text on the wallpaper, with :ui's WallpaperOutline around it
     │   │   ├── HomeBody.kt      shares the first viewport between a ready header and grid; scrolls to optional content below it
     │   │   ├── HomeFeatured.kt  cancellable poster/logo jobs, slideshow navigation, content action and rotation
-    │   │   ├── FeaturedContentView.kt  complete slides, captions and wallpaper-revealing artwork feathers
+    │   │   ├── FeaturedContentView.kt  captions and focus outline; FeaturedArtworkView draws slides behind the whole screen
     │   │   ├── HomeContent.kt   follows content opt-ins and provider changes; cancellable reads and visible artwork
     │   │   ├── ContentRowView.kt  horizontal published-content cards, their focus and bounded artwork
     │   │   ├── AppTilesView.kt   places the tiles where the domain's TileLayout says; scrolls
@@ -439,12 +439,36 @@ from reaching its views.
 `contentRows` in `:domain` supplies the order, filters and bounds, including the per-source
 controls, individual channel choices and ordering, and Watch Next types. The screen passes source names and excludes Luncher and packages
 whose launchable activities are all hidden. It renders only the domain's bounded rows and cards.
-A card's title and source label use the same outlined text as the top bar. OK calls
-`ContentLauncher.open` with the published program; a refused action shows a translated toast.
-Home neither parses nor starts a program's launch intent itself. When a Watch Next program
-provides a positive duration, a small accent-colored progress bar overlays the bottom of its
-poster. Its published playback position is clamped to that duration; unknown durations and
-channel cards have no bar. The overlay changes neither the card's size nor its focus behavior.
+A card's title and the Watch Next source label use the same outlined text as the top bar.
+Channel cards omit the visible source label because their heading already identifies the app;
+the source stays in each card's accessibility label. A channel row with any descriptions reserves
+one full-width, fixed two-line description area below its cards. Only the focused card supplies
+its text; a card without a description or focus leaving the row clears it to `INVISIBLE`, keeping
+the slot and row geometry. Rows with no descriptions and Watch Next reserve no such area. The
+focused card also exposes its own description to accessibility, never a neighboring card's.
+
+Cards use the published `posterAspectRatio`, defaulting to 16:9 when absent or invalid, with
+`FIT_CENTER` artwork rather than a landscape crop. Cards are at most 160 dp wide including their
+frame, and posters at most 112 dp tall; portrait cards become narrower rather than taller. Mixed
+shapes align their captions at the bottom of the strip. Watch Next and app channels share an
+8 dp gap between the heading and the card strip. Each row has 16 dp of bottom gap in addition
+to the strip's bottom focus-zoom clearance.
+
+OK calls `ContentLauncher.open` with the published program; a refused action shows a translated
+toast. Home neither parses nor starts a program's launch intent itself. When a Watch Next program
+provides a positive duration, a small accent-colored progress bar lies flush with the poster's
+bottom and sides, clipped with it by the same rounded outline. Its published playback position
+is clamped to that duration; unknown durations and channel cards have no bar. The overlay changes
+neither the card's size nor its focus behavior.
+
+Holding OK on a card opens `HomeActivity`'s `MenuDialog` with **Remove from list**, explicitly
+noting that it only hides the item in Luncher. `OkHold` consumes the release so it cannot also
+open the program. The action saves `program.dismissal()` in `ContentPreferences.dismissedPrograms`
+through `ContentSettings`, never writing to the app's provider. Its identity is the package
+and provider table (Watch Next or preview), plus the public content ID or, without one, the exact
+intent URI, not a provider row ID. A republished row therefore stays hidden while that identity
+matches. Matching channel copies disappear together, but their Watch Next counterpart remains
+separate ([domain matching rules](../../domain/README.md#published-tv-content)).
 
 Each `ContentRowView` scrolls horizontally, keeping Left and Right inside that row, including at
 its ends. Up and Down move between rows. The body scrolls to show the row, leaving room for the
@@ -469,10 +493,12 @@ into view; visible cards reuse their source image and image drawable as the body
 cards cancel their requests and release their bitmaps; home stopping does that for every card
 and clears the shared placeholders. Only metadata and focus survive a return.
 
-`ContentCardViewTest` checks playback fractions, invalid times, unknown duration, and the
-progress overlay's placement without changing card geometry. `HomeContentTest` checks synchronous
-and posted initial refresh notifications, cache-port separation,
-jobs, lifecycle cancellation (queued, running and
+`ContentCardViewTest` checks playback fractions, invalid times, unknown duration, flush clipped
+progress, bounded poster proportions, accessible source labels and short/held OK behavior.
+`ContentRowViewTest` checks mixed-shape alignment and focus targets, the fixed description slot,
+clearing it on focus loss or row replacement, and focused-only accessible descriptions.
+`HomeContentTest` checks synchronous and posted initial refresh notifications, cache-port
+separation, jobs, lifecycle cancellation (queued, running and
 already-posted results), filters, focus handoffs and restoration, already-scrolled row coordinates,
 move mode, launching, artwork fallback and visible images reused while scrolling. `HomeContentLayoutTest`
 checks the grid stays unchanged and focused cards stay visible on every supported TV and in each
@@ -480,11 +506,14 @@ language, on API 33 and 36. Existing screenshots use the default, disabled opt-i
 
 For real-key integration tests in `:app`, the stable IDs are `home_body`, `home_apps`,
 `home_content_rows`, `home_content_heading`, `home_content_card`, `home_content_artwork`,
-`home_content_progress` and `home_content_title`. A row's tag is its domain ID (`watch_next` or
-`channel:<package>:<channel-id>`); a card's tag is `<package>:<program-id>`. IDs within rows repeat,
+`home_content_progress`, `home_content_title` and `home_content_item_description`. A row's tag is
+its domain ID (`watch_next` or `channel:<package>:<channel-id>`); a card's tag is
+`<package>:<program-id>`. IDs within rows repeat,
 so scope a card matcher to its row. Exercise Down through the full grid, Down into content, both
 horizontal edges, Up back to the same grid tile, OK, settings toggles while home is started, and
-Home/return during a queued or running artwork load.
+Home/return during a queued or running artwork load. The content menu's real-key checks cover
+held OK without launching, cancelling the menu, and removals surviving provider refreshes and
+leaving and returning to home.
 
 ### Featured new releases
 
@@ -492,6 +521,9 @@ Home/return during a queued or running artwork load.
 entries from each enabled app channel. Each source follows its own opt-ins; channel slides do
 not require Watch Next or its NEW type. Watched content and other episodes of watched shows are
 excluded from channel candidates, as described in [`:domain`](../../domain/README.md#published-tv-content).
+Local removals are filtered before either source's limits, so they do not consume slide slots.
+Dismissed but otherwise enabled, usable Watch Next entries still block channel copies and other
+episodes of their show: removing Continue must not bring the show back through Featured.
 `HomeContent` passes candidates to `HomeFeatured` before its unchanged-row fast path, so a
 filtered poster disappears immediately even when the ordinary rows do not change. No second
 provider read or observer is needed.
@@ -514,18 +546,24 @@ automatic image work and completes any fade so OK always acts on a stable select
 navigation replaces pending manual work; leaving focus starts a fresh full interval after the
 selected slide is ready. Optional episode, season, release date, duration and
 description come from the provider. Short headers omit secondary lines rather than clipping
-text. Independent left and bottom alpha masks reveal the actual wallpaper; no solid backdrop
-is substituted. Drawing reuses the masks, crop and paints. Clearing drops image references
-without recycling bitmaps shared with another consumer.
+text. `FeaturedContentView` owns the focus outline, fitted to the visible source logo/name and
+title only; episode details and description stay outside it. Independent left and bottom alpha
+masks reveal the actual wallpaper, with the bottom fully transparent before the TV's bottom
+overscan margin; no solid backdrop is substituted. Drawing reuses the masks, crop and paints.
+Clearing drops image references without recycling bitmaps shared with another consumer.
 
 A ready caption area takes at most 220 dp or 40% of the body viewport, with the grid using the
-rest. The view and its artwork span the whole body behind the grid, above the wallpaper, so its
-bottom feather continues underneath the tiles and isn't clipped by the grid's own scrolling.
-Captions and artwork scroll away with the grid as the body moves to content rows, which still
-use the full body viewport. A `GONE` header
-is explicitly premeasured against the whole body, not its previous measured height, to know
-which artwork size to request without reserving loading space. Rotation and loads pause
-when the body scrolls away from the top; a ready header keeps its space meanwhile. Changes
+rest. Only that caption area reserves body space. `FeaturedArtworkView` is the first root sibling
+in `home_activity.xml`, behind the top-bar/body column and above the wallpaper. It starts at the
+screen's top, including behind the fixed clock and settings, and draws the artwork at 80% of
+the screen's height, aligned to the right edge so its right side is not cropped away. It extends
+behind the grid without being clipped by its scrolling. Separating the artwork changes neither caption placement nor
+the grid's reserved viewport. `HomeBody` translates the root artwork by `-scrollY`, so captions
+and artwork scroll away together on the way to content rows while the top bar stays fixed; those
+rows still use the full body viewport. The root artwork stays `INVISIBLE` but measured before
+the first slide, while the `GONE` header is explicitly premeasured against the whole body, not its
+previous measured height, to size artwork requests without reserving loading space. Rotation and
+loads pause when the body scrolls away from the top; a ready header keeps its space meanwhile. Changes
 to candidates or geometry cancel stale work, and stopping home cancels loads, posted results
 and rotation and clears both halves of a fade. A fresh access-checked candidate list is needed
 on return before loading can resume. Failed images are tried only once per input/size/session.
@@ -535,8 +573,8 @@ including separate Watch Next and preview row-ID namespaces; `HomeFeaturedIntegr
 actual activity startup, channel-only slides, watched-show updates and filter changes even with
 unchanged rows, lifecycle and grid/content focus. `HomeFeaturedLayoutTest` checks the shared viewport and
 caption bounds on every supported TV and language at API 33 and 36. `FeaturedContentViewTest`
-checks transparent feather pixels, crossfade timing and optional metadata; its screenshots use
-synthetic media and a colored wallpaper to expose an opaque fade.
+checks root-layer feathers, caption-only focus bounds, crossfade timing and optional metadata;
+its screenshots use synthetic media and a colored wallpaper to expose an opaque fade.
 
 ## A tile's menu
 

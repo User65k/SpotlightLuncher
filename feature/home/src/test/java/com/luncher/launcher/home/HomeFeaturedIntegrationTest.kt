@@ -170,6 +170,7 @@ class HomeFeaturedIntegrationTest {
 
     private fun assertNoHeaderSpace() {
         assertEquals(View.GONE, header().visibility)
+        assertEquals(View.INVISIBLE, home.findViewById<View>(R.id.home_featured_artwork).visibility)
         assertNull(header().program)
         assertEquals(0, grid().top)
         assertEquals(body().height, grid().height)
@@ -226,6 +227,17 @@ class HomeFeaturedIntegrationTest {
         assertSame(sources.images[source], (logo.drawable as BitmapDrawable).bitmap)
         assertEquals(originalBar, bounds(home.findViewById(R.id.home_top_bar)))
         assertEquals(body().height, header().height)
+        val rootArtwork = home.findViewById<FeaturedArtworkView>(R.id.home_featured_artwork)
+        assertEquals(View.VISIBLE, rootArtwork.visibility)
+        assertFalse(rootArtwork.isFocusable)
+        assertEquals(0f, bounds(rootArtwork).top)
+        assertEquals(bounds(body()).bottom, bounds(rootArtwork).bottom)
+        assertEquals((rootArtwork.height * .8f).toInt(), header().artworkHeight)
+        val request = artwork.requests.single()
+        val requestedRatio = request.width.toDouble() / request.height
+        val artworkRatio = header().artworkWidth.toDouble() / header().artworkHeight
+        assertTrue("Decoding must fit artwork at 80 percent of the screen, not the body below the bar",
+            kotlin.math.abs(requestedRatio - artworkRatio) < .01)
         assertEquals(header().headerHeight, grid().top)
         assertEquals(body().height, header().headerHeight + grid().height)
     }

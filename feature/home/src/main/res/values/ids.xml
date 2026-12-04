@@ -6,6 +6,7 @@
     <item name="home_content_artwork" type="id" />
     <item name="home_content_progress" type="id" />
     <item name="home_content_title" type="id" />
+    <item name="home_content_item_description" type="id" />
     <!-- Repeated in the two complete slides while the featured header crossfades. -->
     <item name="home_featured_logo" type="id" />
     <item name="home_featured_source" type="id" />

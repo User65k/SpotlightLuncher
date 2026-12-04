@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.View
 import android.widget.TextView
@@ -25,12 +26,16 @@ import com.luncher.domain.apps.MAX_APP_NAME
 import com.luncher.domain.apps.appActions
 import com.luncher.domain.apps.appName
 import com.luncher.domain.apps.homeApps
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.dismissal
 import com.luncher.launcher.settings.R as SettingsR
 import com.luncher.launcher.settings.SettingsActivity
 import com.luncher.launcher.settings.TileBannerActivity
 import com.luncher.launcher.ui.Handover
 import com.luncher.launcher.ui.DialogButton
 import com.luncher.launcher.ui.NameDialog
+import com.luncher.launcher.ui.MenuAction
+import com.luncher.launcher.ui.MenuDialog
 import com.luncher.launcher.ui.color
 import com.luncher.launcher.ui.homeTileSize
 import com.luncher.launcher.ui.R as UiR
@@ -73,6 +78,7 @@ class HomeActivity : Activity() {
 
     /** The dialog Rename in a tile's menu opened; null when none was. */
     private var renameDialog: NameDialog? = null
+    private var contentMenu: MenuDialog? = null
 
     /** What the tiles show; null until the first [onStart]. */
     private var shown: List<HomeApp>? = null
@@ -134,7 +140,7 @@ class HomeActivity : Activity() {
         settingsEntry.setOnClickListener { openSettings() }
         body = findViewById(R.id.home_body)
         body.scrolled = { scroll -> empty.visibility = if (shown?.isEmpty() == true && scroll == 0) View.VISIBLE else View.GONE }
-        content = HomeContent(body, findViewById(R.id.home_content_rows), settingsEntry, graph)
+        content = HomeContent(body, findViewById(R.id.home_content_rows), settingsEntry, graph, ::openContentMenu)
         tiles.belowGrid = { from -> if (move.active) null else body.leaveGrid(from) }
         tiles.aboveGrid = { from -> if (move.active) null else body.aboveGrid(from) }
         topBar.below = body::belowTopBar
@@ -193,6 +199,7 @@ class HomeActivity : Activity() {
         // Leaving the home screen (another app, the screen off) closes the menu, or the rename
         // dialog, and ends moving.
         content.stop()
+        contentMenu?.dismiss()
         menu?.dismiss()
         renameDialog?.dismiss()
         move.end()
@@ -209,9 +216,32 @@ class HomeActivity : Activity() {
     // Home while the home screen is in front.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        contentMenu?.dismiss()
         menu?.dismiss()
         renameDialog?.dismiss()
         move.end()
+    }
+
+    private fun openContentMenu(program: ContentProgram) {
+        contentMenu?.dismiss()
+        contentMenu = MenuDialog(
+            this,
+            colorRoles(shownTheme ?: appearanceSettings.read().theme),
+            program.title,
+            getString(R.string.home_content_remove_note),
+            listOf(MenuAction(getString(R.string.home_content_remove), UiR.drawable.icon_eye_off) {
+                val preferences = graph.contentSettings.read()
+                graph.contentSettings.save(preferences.copy(dismissedPrograms = preferences.dismissedPrograms + program.dismissal()))
+            }),
+        ).also { dialog ->
+            // Provider titles can be long or multiline; keep the removal action on short TVs.
+            dialog.findViewById<TextView>(UiR.id.dialog_title).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            dialog.setOnDismissListener { if (contentMenu === dialog) contentMenu = null }
+            dialog.show()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =

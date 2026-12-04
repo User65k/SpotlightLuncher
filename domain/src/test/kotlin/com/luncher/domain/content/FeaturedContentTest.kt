@@ -249,6 +249,55 @@ class FeaturedContentTest {
     }
 
     @Test
+    fun `dismissed new releases and channel entries are filtered before their separate limits`() {
+        val releases = (1L..11L).map { program(it) }
+        val previews = (101L..105L).map { program(it).copy(watchNextType = null) }
+        val catalog = ContentCatalog(releases, listOf(channel(1, *previews.toTypedArray())))
+        val preferences = enabled.copy(channelsEnabled = true,
+            dismissedPrograms = setOf(releases.first().dismissal(), previews.first().dismissal()))
+        assertEquals(releases.drop(1) + previews.drop(1), featuredPrograms(catalog, preferences))
+    }
+
+    @Test
+    fun `featured dismissals stay local to their app and table even when row ids change`() {
+        for (identity in listOf(null, "movie:one")) {
+            val watch = program(1).copy(contentId = identity)
+            val preview = watch.copy(watchNextType = null)
+            val otherWatch = watch.copy(packageName = "tv.series")
+            val otherPreview = preview.copy(packageName = "tv.series")
+            val refreshedWatch = watch.copy(id = 100)
+            val refreshedPreview = preview.copy(id = 200)
+            val watches = ContentCatalog(watchNext = listOf(refreshedWatch, otherWatch))
+            assertEquals(listOf(otherWatch), featuredPrograms(watches,
+                enabled.copy(dismissedPrograms = setOf(watch.dismissal()))))
+            assertEquals(listOf(otherWatch, refreshedWatch), featuredPrograms(watches,
+                enabled.copy(dismissedPrograms = setOf(preview.dismissal()))))
+            val previews = ContentCatalog(channels = listOf(
+                channel(1, refreshedPreview), channel(2, otherPreview, owner = "tv.series"),
+            ))
+            assertEquals(listOf(otherPreview), featuredPrograms(previews,
+                channelsOnly.copy(dismissedPrograms = setOf(preview.dismissal()))))
+            assertEquals(listOf(refreshedPreview, otherPreview), featuredPrograms(previews,
+                channelsOnly.copy(dismissedPrograms = setOf(watch.dismissal()))))
+        }
+    }
+
+    @Test
+    fun `dismissed watch next content still blocks channel copies and other episodes of its show`() {
+        for (type in listOf(WatchNextType.CONTINUE, WatchNextType.NEW)) {
+            val watch = program(1).copy(title = "The Show", contentId = "episode:one", isEpisode = true, watchNextType = type)
+            val next = program(2).copy(title = "The Show", contentId = "episode:two", isEpisode = true)
+            val series = program(3).copy(title = "The Show", contentId = "show:one")
+            val unrelated = program(4).copy(watchNextType = null)
+            val catalog = ContentCatalog(listOf(watch), listOf(channel(1, watch.copy(id = 101), next, series, unrelated)))
+            val preferences = enabled.copy(channelsEnabled = true, dismissedPrograms = setOf(watch.dismissal()))
+            assertEquals(listOf(unrelated), featuredPrograms(catalog, preferences))
+            assertEquals(listOf(2L, 3L, 4L, 101L),
+                featuredPrograms(catalog, preferences.copy(watchNextEnabled = false)).map { it.id })
+        }
+    }
+
+    @Test
     fun `no published content means no featured content`() {
         assertTrue(featuredPrograms(ContentCatalog(), enabled).isEmpty())
     }

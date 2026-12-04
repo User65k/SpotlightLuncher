@@ -19,6 +19,7 @@ class ContentSettingsTest {
         assertFalse(defaults.watchNextEnabled)
         assertFalse(defaults.channelsEnabled)
         assertEquals(WatchNextType.entries.toSet(), defaults.watchNextTypes)
+        assertTrue(defaults.dismissedPrograms.isEmpty())
         assertTrue(rows(ContentCatalog(listOf(program(1))), defaults).isEmpty())
     }
 
@@ -134,6 +135,66 @@ class ContentSettingsTest {
             channelOverrides = mapOf(one.identity to false))
         assertEquals(listOf("channel:tv.series:1"), rows(catalog, preferences).map { it.id })
         assertEquals(listOf(two, one), orderedChannels(catalog.channels, preferences.channelOrder, sources))
+    }
+
+    @Test
+    fun `dismissals are isolated by publishing app and table for content ids and fallback actions`() {
+        for (identity in listOf(null, "movie:one")) {
+            val watch = program(1).copy(contentId = identity)
+            val preview = watch.copy(watchNextType = null)
+            val otherWatch = watch.copy(packageName = "tv.series")
+            val otherPreview = preview.copy(packageName = "tv.series")
+            val catalog = ContentCatalog(listOf(watch, otherWatch), listOf(
+                ContentChannel(1, "tv.movies", "Films", listOf(preview)),
+                ContentChannel(1, "tv.series", "Films", listOf(otherPreview)),
+            ))
+            val enabled = ContentPreferences(true, true)
+            val removedWatch = rows(catalog, enabled.copy(dismissedPrograms = setOf(watch.dismissal())))
+            assertEquals(listOf(otherWatch, preview, otherPreview), removedWatch.flatMap { it.programs })
+            val removedPreview = rows(catalog, enabled.copy(dismissedPrograms = setOf(preview.dismissal())))
+            assertEquals(listOf(watch, otherWatch, otherPreview), removedPreview.flatMap { it.programs })
+            assertEquals(listOf(watch, otherWatch, preview, otherPreview), rows(catalog, enabled).flatMap { it.programs })
+        }
+    }
+
+    @Test
+    fun `dismissals survive republished row ids and changed actions when a content id exists`() {
+        val watch = program(1).copy(contentId = "movie:one")
+        val preview = watch.copy(watchNextType = null)
+        val preferences = ContentPreferences(true, true, dismissedPrograms = setOf(watch.dismissal(), preview.dismissal()))
+        val refreshed = watch.copy(id = 500, title = "Republished", intentUri = "movies://new-action", watchNextType = WatchNextType.NEXT)
+        val catalog = ContentCatalog(listOf(refreshed), listOf(
+            ContentChannel(20, "tv.movies", "New channel", listOf(refreshed.copy(id = 900, watchNextType = null))),
+        ))
+        assertTrue(rows(catalog, preferences).isEmpty())
+        assertEquals(2, rows(catalog).size)
+    }
+
+    @Test
+    fun `fallback dismissals survive refreshed rows with the same intent and leave other intents visible`() {
+        val watch = program(1).copy(contentId = " ")
+        val preview = watch.copy(watchNextType = null)
+        val preferences = ContentPreferences(true, true, dismissedPrograms = setOf(watch.dismissal(), preview.dismissal()))
+        val refreshed = watch.copy(id = 100, title = "Republished", contentId = null)
+        val different = refreshed.copy(id = 101, intentUri = "movies://different")
+        val catalog = ContentCatalog(listOf(refreshed, different), listOf(ContentChannel(1, "tv.movies", "Films", listOf(
+            refreshed.copy(watchNextType = null), different.copy(watchNextType = null),
+        ))))
+        assertEquals(listOf(different, different.copy(watchNextType = null)), rows(catalog, preferences).flatMap { it.programs })
+    }
+
+    @Test
+    fun `dismissals are removed before card limits and empty rows are omitted`() {
+        val programs = (1L..21L).map { program(it) }
+        val preferences = ContentPreferences(true, true, dismissedPrograms = setOf(programs.first().dismissal()))
+        assertEquals(programs.drop(1), rows(ContentCatalog(programs), preferences).single().programs)
+        val preview = program(100, type = null)
+        val catalog = ContentCatalog(channels = listOf(
+            ContentChannel(1, "tv.movies", "Removed", listOf(preview)),
+            ContentChannel(2, "tv.movies", "Kept", listOf(program(101, type = null))),
+        ))
+        assertEquals(listOf("channel:tv.movies:2"), rows(catalog,
+            preferences.copy(dismissedPrograms = setOf(preview.dismissal()))).map { it.id })
     }
 
     @Test

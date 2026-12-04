@@ -1,13 +1,16 @@
 package com.luncher.launcher.home
 
+import android.graphics.Rect
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.AppImages
 import com.luncher.domain.apps.Banner
@@ -26,10 +29,13 @@ import com.luncher.domain.content.FakeContentSettings
 import com.luncher.domain.content.FakeTvContent
 import com.luncher.domain.content.TvContent
 import com.luncher.domain.content.WatchNextType
+import com.luncher.domain.content.dismissal
 import com.luncher.domain.jobs.JobPriority
 import com.luncher.domain.jobs.ManualJobs
 import com.luncher.launcher.apps.BannerImages
 import com.luncher.launcher.testing.TV_1080P
+import com.luncher.launcher.ui.MenuDialog
+import com.luncher.launcher.ui.R as UiR
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,8 +51,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = TV_1080P)
@@ -188,6 +196,120 @@ class HomeContentTest {
             watchNext = (1L..20L).map(::program),
             channels = (1L..3L).map { ContentChannel(it, source, "Channel $it", listOf(program(20 + it))) },
         )
+    }
+
+    private fun removeAction(menu: MenuDialog): View = menu.findViewById<ViewGroup>(UiR.id.dialog_entries).getChildAt(0)
+
+    @Test
+    fun `holding OK on content opens one removal menu and its release never launches the program`() {
+        enable()
+        val controller = start()
+        settle()
+        val card = home.rows().first().cards.first()
+        card.requestFocusFromTouch()
+        val before = settings.saves
+        card.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(360))
+        val menu = ShadowDialog.getLatestDialog() as MenuDialog
+        assertTrue(menu.isShowing)
+        card.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(1, ShadowDialog.getShownDialogs().size)
+        assertNull(opened)
+        assertEquals(before, settings.saves)
+        menu.cancel()
+        assertTrue(settings.read().dismissedPrograms.isEmpty())
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [33, 36], qualifiers = "en-rUS-w640dp-h360dp-land-television-xhdpi-notouch-dpad")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a long provider title leaves the removal action visible on a short screen`() {
+        catalog = catalog.copy(watchNext = listOf(program(1).copy(title = "A very long program title\n".repeat(300))))
+        enable()
+        val controller = start()
+        settle()
+        home.rows().first().cards.first().performLongClick()
+        idle()
+        val menu = ShadowDialog.getLatestDialog() as MenuDialog
+        val title = menu.findViewById<TextView>(UiR.id.dialog_title)
+        assertEquals(2, title.maxLines)
+        val action = removeAction(menu)
+        val visible = Rect()
+        assertTrue(action.getGlobalVisibleRect(visible))
+        assertEquals(action.height, visible.height())
+        assertTrue(visible.bottom <= home.resources.displayMetrics.heightPixels)
+        menu.cancel()
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `removing a watch next item updates its row immediately and survives a changed provider row id`() {
+        catalog = catalog.copy(watchNext = catalog.watchNext.map { if (it.id == 1L) it.copy(contentId = "movie:one") else it })
+        enable()
+        val controller = start()
+        settle()
+        val card = home.rows().first().cards.first()
+        card.requestFocusFromTouch()
+        assertTrue(card.performLongClick())
+        val menu = ShadowDialog.getLatestDialog() as MenuDialog
+        val before = reads
+        removeAction(menu).performClick()
+        idle()
+        assertFalse(menu.isShowing)
+        assertEquals(setOf(card.program.dismissal()), settings.read().dismissedPrograms)
+        assertEquals(listOf(2L, 3L), home.rows().first().cards.map { it.program.id })
+        assertEquals(before, reads)
+        assertNull(opened)
+        assertTrue(home.rows().first().cards.first().hasFocus())
+        catalog = catalog.copy(watchNext = catalog.watchNext.map { if (it.id == 1L) it.copy(id = 100L) else it })
+        notifyContent()
+        settle()
+        assertEquals(listOf(2L, 3L), home.rows().first().cards.map { it.program.id })
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a channel removal leaves watch next copies and the next channel card available`() {
+        val channel = catalog.channels.single()
+        catalog = catalog.copy(channels = listOf(channel.copy(programs = listOf(program(1), program(4)).map { it.copy(watchNextType = null) })))
+        enable()
+        val controller = start()
+        settle()
+        val card = home.rows()[1].cards.first()
+        card.requestFocusFromTouch()
+        assertTrue(card.performLongClick())
+        val menu = ShadowDialog.getLatestDialog() as MenuDialog
+        removeAction(menu).performClick()
+        idle()
+        assertEquals(listOf(1L, 2L, 3L), home.rows().first().cards.map { it.program.id })
+        assertEquals(listOf(4L), home.rows()[1].cards.map { it.program.id })
+        assertTrue(home.rows()[1].cards.single().hasFocus())
+        assertNull(opened)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a removal uses the latest settings and stopping home closes its content menu`() {
+        enable()
+        val controller = start()
+        settle()
+        val card = home.rows().first().cards.first()
+        card.requestFocusFromTouch()
+        card.performLongClick()
+        val menu = ShadowDialog.getLatestDialog() as MenuDialog
+        settings.save(settings.read().copy(disabledChannelSources = setOf("tv.other")))
+        removeAction(menu).performClick()
+        idle()
+        assertEquals(setOf("tv.other"), settings.read().disabledChannelSources)
+        assertEquals(setOf(card.program.dismissal()), settings.read().dismissedPrograms)
+        home.rows().first().cards.first().performLongClick()
+        val next = ShadowDialog.getLatestDialog() as MenuDialog
+        assertTrue(next.isShowing)
+        controller.pause().stop()
+        assertFalse(next.isShowing)
+        controller.destroy()
     }
 
     @Test

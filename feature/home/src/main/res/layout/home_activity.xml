@@ -2,6 +2,15 @@
 <!-- Merged into the window's content FrameLayout: one view level less to lay out and draw. -->
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Artwork starts at the screen's top, under the fixed bar as well as the scrolling body.
+         The caption stays in HomeBody, so loading and opting out never move the original grid. -->
+    <com.luncher.launcher.home.FeaturedArtworkView
+        android:id="@+id/home_featured_artwork"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layoutDirection="ltr"
+        android:visibility="invisible" />
+
     <!-- The top bar stays in place; the tiles scroll in the space below it. Left to right in every
          language: where the clock, the settings entry and the tiles go is for settings to decide,
          not the language. So a right-to-left language mirrors only the settings panels, and a
@@ -96,8 +105,8 @@
                 android:stateListAnimator="@animator/home_settings_press" />
         </com.luncher.launcher.home.TopBarView>
 
-        <!-- Featured artwork fills the first viewport behind the grid; only its caption area
-             reserves space above the apps. Optional content follows this whole viewport. -->
+        <!-- Only Featured's caption reserves space above the apps. Its separate root artwork
+             follows this body's scroll; optional content follows the whole body viewport. -->
         <com.luncher.launcher.home.HomeBody
             android:id="@+id/home_body"
             android:layout_width="match_parent"
