@@ -68,7 +68,7 @@ class TileMenuTest {
         }
     }
 
-    private fun start(): ActivityController<HomeActivity> = Robolectric.buildActivity(HomeActivity::class.java).setup()
+    private fun start(): ActivityController<HomeActivity> = Robolectric.buildActivity(HomeActivity::class.java).setup().also { it.get().openGridForTest() }
 
     private fun HomeActivity.tiles(): List<AppTileView> {
         val tiles = findViewById<AppTilesView>(R.id.home_apps)
@@ -108,7 +108,7 @@ class TileMenuTest {
         val menu = activity.longPress("b")
 
         assertTrue(menu.isShowing)
-        assertEquals(listOf("Move", "Hide", "Rename", "Tile banner", "App info"), menu.labels())
+        assertEquals(listOf("Move", "Hide", "Add to favorites", "Rename", "Tile banner", "App info"), menu.labels())
         assertTrue(menu.entries().first().isFocused)
         assertTrue("the tile keeps its focus", activity.tile("b").isFocused)
         assertFalse(activity.moving())
@@ -165,7 +165,7 @@ class TileMenuTest {
         activity.holdOk("b", 360)
 
         assertNotNull(shownMenu())
-        assertEquals(listOf("Move", "Hide", "Rename", "Tile banner", "App info"), shownMenu()!!.labels())
+        assertEquals(listOf("Move", "Hide", "Add to favorites", "Rename", "Tile banner", "App info"), shownMenu()!!.labels())
     }
 
     // On Android 12 and later, OK let go before the menu's first frame comes to the tile, whose
@@ -215,7 +215,7 @@ class TileMenuTest {
         installedApps.apps = listOf(app("a"), app("x"))
         val activity = start().get()
 
-        assertEquals(listOf("Hide", "Rename", "Tile banner", "App info"), activity.longPress("a").labels())
+        assertEquals(listOf("Hide", "Add to favorites", "Rename", "Tile banner", "App info"), activity.longPress("a").labels())
     }
 
     @Test
@@ -302,9 +302,10 @@ class TileMenuTest {
         appInfoScreen.exists = false
         val activity = start().get()
         val menu = activity.longPress("b")
-        val (move, _, _, image, info) = menu.entries()
+        val (move, _, _, _, image) = menu.entries()
+        val info = menu.entries().last()
 
-        assertEquals(listOf("Move", "Hide", "Rename", "Tile banner", "App info"), menu.labels())
+        assertEquals(listOf("Move", "Hide", "Add to favorites", "Rename", "Tile banner", "App info"), menu.labels())
         assertTrue(info.alpha < 1f)
         assertEquals(1f, image.alpha)
         assertFalse(info.isFocusable)
@@ -571,7 +572,9 @@ class TileMenuTest {
         assertTrue(menu.entries().first().isFocused)
     }
 
+    // Six entries need more room below a first-row tile than the old five-entry menu.
     @Test
+    @Config(qualifiers = "en-rUS-w960dp-h640dp-land-television-xhdpi-notouch-dpad")
     fun `the menu of a tile in the first row is below it`() {
         val activity = start().get()
         val menu = activity.longPress("b")
@@ -582,6 +585,7 @@ class TileMenuTest {
     }
 
     @Test
+    @Config(qualifiers = "en-rUS-w960dp-h640dp-land-television-xhdpi-notouch-dpad")
     fun `the menu of a row's first tile lines up with its left edge, and of its last with its right`() {
         val activity = start().get()
 
@@ -593,6 +597,7 @@ class TileMenuTest {
     }
 
     @Test
+    @Config(qualifiers = "en-rUS-w960dp-h640dp-land-television-xhdpi-notouch-dpad")
     fun `the menu is centered on its tile`() {
         val activity = start().get()
         val menu = activity.longPress("c")
@@ -604,10 +609,21 @@ class TileMenuTest {
         assertNotNull(menu.entries().first().label.text)
     }
 
+    @Test
+    fun `the six-entry grid menu uses the side of a first-row tile when it no longer fits below on 1080p`() {
+        val activity = start().get()
+        val menu = activity.longPress("b")
+        val window = checkNotNull(menu.window)
+        assertEquals(6, menu.entries().size)
+        assertEquals(R.style.Animation_Luncher_Home_Menu_Right, window.attributes.windowAnimations)
+        assertTrue(window.attributes.x >= activity.tile("b").focusedBounds().right)
+    }
+
     private fun TileMenu.windowAnimations() = checkNotNull(window).attributes.windowAnimations
 
     // Its own animation, which grows out of the middle of its edge facing the tile.
     @Test
+    @Config(qualifiers = "en-rUS-w960dp-h640dp-land-television-xhdpi-notouch-dpad")
     fun `the menu comes out of its tile, below it and above it`() {
         installedApps.apps = ('a'..'q').map { app(it.toString()) } + app("x")
         val activity = start().get()
@@ -633,7 +649,7 @@ class TileMenuTest {
     // Android 5.1 and 6.0 play no app dialog's window entrance: the menu plays it in its window,
     // starting as it's first drawn, and the window only fades as it goes.
     @Test
-    @Config(sdk = [23])
+    @Config(sdk = [23], qualifiers = "en-rUS-w960dp-h640dp-land-television-xhdpi-notouch-dpad")
     fun `where Android plays no dialog's entrance, the menu plays it in its window`() {
         val activity = start().get()
         activity.tile("b").requestFocus()
@@ -733,7 +749,7 @@ class TileMenuTest {
         assertTrue(menu.isShowing)
         assertTrue(info.isFocused)
         menu.press(KeyEvent.KEYCODE_DPAD_UP)
-        assertTrue("its keys are its own again", menu.entries()[3].isFocused)
+        assertTrue("its keys are its own again", menu.entries()[4].isFocused)
     }
 
     // Where App info is a screen of its own, covering the home screen whole.

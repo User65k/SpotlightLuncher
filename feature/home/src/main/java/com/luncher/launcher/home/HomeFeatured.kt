@@ -233,7 +233,8 @@ internal class HomeFeatured(
         }
     }
 
-    private fun canWork() = started && programs.isNotEmpty() && body.scrollY == 0 && artworkWidth > 0 && artworkHeight > 0
+    private fun canWork() = started && programs.isNotEmpty() && (body as? HomeBody)?.gridOpen != true &&
+            body.scrollY == 0 && artworkWidth > 0 && artworkHeight > 0
 
     /** Tries each alternative at most once per input/geometry revision, never the current slide. */
     private fun next(after: ContentProgram?, direction: Int = 1, manual: Boolean = false) {

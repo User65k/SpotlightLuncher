@@ -11,7 +11,6 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.AppImages
 import com.luncher.domain.apps.Banner
 import com.luncher.domain.apps.FakeAppArrangements
@@ -156,6 +155,8 @@ class HomeContentTest {
     }
 
     private fun start(): org.robolectric.android.controller.ActivityController<HomeActivity> {
+        val favorites = installed.apps.sortedBy { it.label }.map { it.launchable }
+        arrangements.arrangement = arrangements.read().copy(favorites = favorites.take(5), secondFavorites = favorites.drop(5))
         val controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
         home = controller.get()
         // The existing wallpaper and tile stores each queue their first-start cleanup. Drain
@@ -187,7 +188,7 @@ class HomeContentTest {
         val rows = findViewById<LinearLayout>(R.id.home_content_rows)
         return (0 until rows.childCount).map { rows.getChildAt(it) as ContentRowView }
     }
-    private fun HomeActivity.grid() = findViewById<AppTilesView>(R.id.home_apps)
+    private fun HomeActivity.grid() = findViewById<AppTilesView>(R.id.home_favorites)
     private fun HomeActivity.body() = findViewById<HomeBody>(R.id.home_body)
     private fun ContentCardView.bitmap(): Bitmap? = (findViewById<ImageView>(R.id.home_content_artwork).drawable as? BitmapDrawable)?.bitmap
     private fun notifyContent() = listeners.toList().forEach { it() }
@@ -449,7 +450,7 @@ class HomeContentTest {
     }
 
     @Test
-    fun `reads asynchronously and uses domain rows below every existing grid tile`() {
+    fun `reads asynchronously and uses domain rows below every existing favorite tile`() {
         enable()
         val activity = start().get()
         assertEquals(0, reads)
@@ -466,7 +467,7 @@ class HomeContentTest {
     }
 
     @Test
-    fun `Down leaves only the bottom grid row, Up returns to the same tile, carousel ends stay put`() {
+    fun `Down leaves only the second favorites line, Up returns to the same tile, carousel ends stay put`() {
         enable()
         val activity = start().get()
         settle()
@@ -519,31 +520,37 @@ class HomeContentTest {
     }
 
     @Test
-    fun `content remains reachable without grid apps and returns to settings`() {
+    fun `content remains reachable through Apps without favorites and returns to that entry`() {
         enable()
         installed.apps = emptyList()
         val activity = start().get()
         settle()
         val gear = activity.findViewById<View>(R.id.home_settings)
+        val apps = activity.findViewById<View>(R.id.home_apps_entry)
         val first = activity.rows()[0].cards.first()
         gear.requestFocus()
-        assertSame(first, gear.focusSearch(View.FOCUS_DOWN))
+        assertSame(apps, gear.focusSearch(View.FOCUS_DOWN))
         checkNotNull(gear.focusSearch(View.FOCUS_DOWN)).requestFocus()
+        assertSame(first, apps.focusSearch(View.FOCUS_DOWN))
+        checkNotNull(apps.focusSearch(View.FOCUS_DOWN)).requestFocus()
         settle()
         assertTrue(first.isFocused)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.home_empty).visibility)
-        assertSame(gear, first.focusSearch(View.FOCUS_UP))
+        assertSame(apps, first.focusSearch(View.FOCUS_UP))
         checkNotNull(first.focusSearch(View.FOCUS_UP)).requestFocus()
         settle()
-        assertTrue(gear.isFocused)
-        checkNotNull(gear.focusSearch(View.FOCUS_DOWN)).requestFocus()
+        assertTrue(apps.isFocused)
+        checkNotNull(apps.focusSearch(View.FOCUS_DOWN)).requestFocus()
         settle()
         assertTrue("Down returns to the first card, not the nearest card across", first.isFocused)
         settings.save(ContentPreferences())
         idle()
-        assertTrue(gear.isFocused)
+        assertTrue(apps.isFocused)
         assertEquals(0, activity.body().scrollY)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.home_empty).visibility)
+        activity.openGridForTest()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.home_empty).visibility)
+        assertTrue(gear.isFocused)
     }
 
     @Test
@@ -592,7 +599,7 @@ class HomeContentTest {
     }
 
     @Test
-    fun `a stop and start keep the focused program and Up restores the entry tile and its inner grid scroll`() {
+    fun `a stop and start keep the focused program and Up restores the entry favorite and its horizontal scroll`() {
         enable()
         installed.apps = (1..35).map { app("app%02d".format(it)) } + app("movies")
         val controller = start()
@@ -601,7 +608,7 @@ class HomeContentTest {
         val tile = activity.grid().getChildAt(35) as AppTileView
         tile.requestFocus()
         settle()
-        val gridScroll = activity.grid().scrollY
+        val gridScroll = activity.grid().scrollX
         assertTrue(gridScroll > 0)
         checkNotNull(tile.focusSearch(View.FOCUS_DOWN)).requestFocus()
         activity.rows()[0].cards[2].requestFocus()
@@ -615,7 +622,7 @@ class HomeContentTest {
         up.requestFocus()
         settle()
         assertEquals(0, activity.body().scrollY)
-        assertEquals(gridScroll, activity.grid().scrollY)
+        assertEquals(gridScroll, activity.grid().scrollX)
     }
 
     @Test
@@ -623,11 +630,11 @@ class HomeContentTest {
         enable()
         val activity = start().get()
         settle()
-        arrangements.save(AppArrangement(order = null, hidden = listOf(app("movies").launchable)))
+        arrangements.save(arrangements.read().copy(hidden = listOf(app("movies").launchable)))
         idle()
         assertTrue(activity.rows().isEmpty())
         assertEquals(0, activity.body().scrollY)
-        arrangements.save(AppArrangement.NONE)
+        arrangements.save(arrangements.read().copy(hidden = emptyList()))
         settle()
         assertEquals(2, activity.rows().size)
         settings.save(ContentPreferences())

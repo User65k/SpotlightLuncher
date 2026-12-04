@@ -33,6 +33,7 @@ import com.luncher.domain.appearance.FakeAppearanceSettings
 import com.luncher.domain.appearance.HorizontalAlignment
 import com.luncher.domain.appearance.TileGeometry
 import com.luncher.domain.appearance.VerticalAlignment
+import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.AppCustomization
 import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeAppCustomizations
@@ -122,7 +123,9 @@ class TileBannerActivityTest {
         val library = FakePictures<Uri>(beach, sunset, logo)
         application.graph = object : AppGraph(application) {
             override val installedApps = FakeInstalledApps(listOf(movies, app("music")))
-            override val appArrangements = FakeAppArrangements()
+            override val appArrangements = FakeAppArrangements(AppArrangement.NONE.copy(
+                favorites = listOf(movies.launchable, app("music").launchable),
+            ))
             override val appCustomizations = this@TileBannerActivityTest.customizations
             override val appImages = this@TileBannerActivityTest.tiles
             override val appearanceSettings = FakeAppearanceSettings(Appearance(topLeftTiles))
@@ -257,9 +260,9 @@ class TileBannerActivityTest {
     fun tileBannerInATilesMenu_choosingAPictureAndSave_putsItOnTheTile() {
         useTheTestsGraph()
         ActivityScenario.launch(HomeActivity::class.java).use {
-            waitUntil(withContentDescription("Movies"), hasFocus())
+            waitUntil(allOf(withContentDescription("Movies"), isDescendantOfA(withId(HomeR.id.home_favorites))), hasFocus())
             longPressOk()
-            for (entry in listOf(HomeR.string.home_menu_move, HomeR.string.home_menu_hide, HomeR.string.home_menu_rename)) {
+            for (entry in listOf(HomeR.string.home_menu_move, HomeR.string.home_menu_remove_favorite, HomeR.string.home_menu_rename)) {
                 waitUntilMenuEntryFocused(entry)
                 pressInDialog(KeyEvent.KEYCODE_DPAD_DOWN)
             }
@@ -276,7 +279,7 @@ class TileBannerActivityTest {
             press(KeyEvent.KEYCODE_DPAD_CENTER)
 
             waitUntilDestroyed(TileBannerActivity::class.java)
-            waitUntil(withContentDescription("Movies"), hasFocus())
+            waitUntil(allOf(withContentDescription("Movies"), isDescendantOfA(withId(HomeR.id.home_favorites))), hasFocus())
             assertEquals(mapOf(movies.launchable to AppCustomization(image = TileImage(beach.id))), customizations.customizations)
             // Prepared at Save, at the home screen's tiles' size, which reads it.
             val size = application.homeTileSize(topLeftTiles)

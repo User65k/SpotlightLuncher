@@ -1,6 +1,9 @@
 package com.luncher.launcher.home
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewGroup
@@ -9,6 +12,7 @@ import com.luncher.domain.appearance.TileGeometry
 import com.luncher.domain.appearance.TileStyle
 import com.luncher.domain.layout.Direction
 import com.luncher.domain.layout.TileFocus
+import com.luncher.domain.layout.TileFavorites
 import com.luncher.domain.layout.TileLayout
 import com.luncher.domain.layout.TileLayouts
 import com.luncher.domain.layout.TileMoves
@@ -43,6 +47,42 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
 
     /** A ready slideshow above the grid; null leaves Up to the top bar. */
     var aboveGrid: ((View) -> View?)? = null
+
+    /** Horizontal edges of a favorites line can open the app grid; never while holding a tile. */
+    var sideExit: ((View, Int) -> View?)? = null
+
+    private var firstFavorites = -1
+    private var secondFavorites = 0
+
+    /** First then second line, flattened in child order; null keeps the ordinary app grid. */
+    var favoriteRows: Pair<Int, Int>?
+        get() = if (firstFavorites < 0) null else firstFavorites to secondFavorites
+        set(value) {
+            val first = value?.first ?: -1
+            val second = value?.second ?: 0
+            require(first >= 0 && second >= 0 || value == null)
+            if (first == firstFavorites && second == secondFavorites) return
+            firstFavorites = first
+            secondFavorites = second
+            tileFocus.forget()
+            requestLayout()
+            invalidate()
+        }
+
+    /** Editing keeps both logical lines, including empty drop targets, in the domain layout. */
+    var editingFavorites = false
+        set(value) {
+            if (field == value) return
+            field = value
+            tileFocus.forget()
+            requestLayout()
+            invalidate()
+        }
+
+    private val emptyLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * pixelsPerDp
+    }
 
     /** What every tile draws with: give it to each new tile. */
     val paints = TilePaints(context)
@@ -120,6 +160,14 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
     private var layoutHeight = 0
     private var layoutTileCount = 0
     private var layoutGeometry = tileGeometry
+    private var layoutFirstFavorites = -1
+    private var layoutSecondFavorites = 0
+    private var layoutEditingFavorites = false
+
+    // A held tile may cross lines on every key. Prepare every partition once, rather than
+    // allocating a new layout/focus (or growing a list) for each arrow.
+    private var editingLayouts: Array<TileFavorites>? = null
+    private var editingFocus: Array<TileFocus>? = null
 
     /** Where the D-pad takes the focus among the tiles as [tileLayout] places them: made with it. */
     private var tileFocus: TileFocus = layouts.focus(childCount, width = 0)
@@ -134,7 +182,12 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
     }
 
     /** How tiles move among [tileCount] of them, in the arrangement this view shows them in. */
-    fun movesFor(tileCount: Int): TileMoves = layouts.moves(tileCount, width - paddingLeft - paddingRight)
+    fun movesFor(tileCount: Int): TileMoves = if (firstFavorites < 0) {
+        layouts.moves(tileCount, width - paddingLeft - paddingRight)
+    } else {
+        layouts.favorites(firstFavorites, secondFavorites, (width - paddingLeft - paddingRight).coerceAtLeast(0),
+            (height - paddingTop - paddingBottom).coerceAtLeast(0), editingFavorites)
+    }
 
     /** Moves the tile at [from] to [to], the others shifting to make room. Focus stays on it. */
     fun moveTile(from: Int, to: Int) {
@@ -148,20 +201,60 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
         invalidate()
     }
 
+    /** Moves an existing favorite without rebuilding its image or giving up its focus. */
+    fun moveFavoriteTile(from: Int, to: Int, firstCount: Int, secondCount: Int) {
+        require(firstCount >= 0 && secondCount >= 0 && firstCount + secondCount == childCount)
+        moveTile(from, to)
+        // Store counts in place: an arrow must not allocate a Pair.
+        firstFavorites = firstCount
+        secondFavorites = secondCount
+        tileFocus.forget()
+        requestLayout()
+        invalidate()
+    }
+
+    // Allocate only when geometry/count changes or editing starts; all line partitions are kept
+    // so moving a held tile, including across lines, only selects an existing layout and focus.
+    @SuppressLint("DrawAllocation")
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = MeasureSpec.getSize(heightMeasureSpec)
-        val tilesWidth = width - paddingLeft - paddingRight
-        val tilesHeight = height - paddingTop - paddingBottom
-        if (tilesWidth != layoutWidth || tilesHeight != layoutHeight || childCount != layoutTileCount ||
-            tileGeometry != layoutGeometry
+        val tilesWidth = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val tilesHeight = (height - paddingTop - paddingBottom).coerceAtLeast(0)
+        val geometryChanged = tilesWidth != layoutWidth || tilesHeight != layoutHeight ||
+            childCount != layoutTileCount || tileGeometry != layoutGeometry
+        if (geometryChanged) {
+            editingLayouts = null
+            editingFocus = null
+        }
+        if (geometryChanged || firstFavorites != layoutFirstFavorites || secondFavorites != layoutSecondFavorites ||
+            editingFavorites != layoutEditingFavorites
         ) {
-            tileLayout = layouts.tiles(childCount, tilesWidth, tilesHeight)
-            tileFocus = layouts.focus(childCount, tilesWidth)
+            if (firstFavorites < 0) {
+                tileLayout = layouts.tiles(childCount, tilesWidth, tilesHeight)
+                tileFocus = layouts.focus(childCount, tilesWidth)
+            } else if (editingFavorites) {
+                val count = firstFavorites + secondFavorites
+                val partitions = editingLayouts ?: Array(count + 1) { first ->
+                    layouts.favorites(first, count - first, tilesWidth, tilesHeight, editing = true)
+                }.also { editingLayouts = it }
+                val focus = editingFocus ?: Array(count + 1) { TileFocus(partitions[it], count) }
+                    .also { editingFocus = it }
+                tileLayout = partitions[firstFavorites]
+                tileFocus = focus[firstFavorites]
+                tileFocus.forget()
+            } else {
+                val favorites = layouts.favorites(firstFavorites, secondFavorites, tilesWidth, tilesHeight)
+                tileLayout = favorites
+                tileFocus = TileFocus(favorites, childCount)
+            }
             layoutWidth = tilesWidth
             layoutHeight = tilesHeight
             layoutTileCount = childCount
             layoutGeometry = tileGeometry
+            layoutFirstFavorites = firstFavorites
+            layoutSecondFavorites = secondFavorites
+            layoutEditingFavorites = editingFavorites
         }
         val tileWidth = MeasureSpec.makeMeasureSpec(tileLayout.tileWidth, MeasureSpec.EXACTLY)
         val tileHeight = MeasureSpec.makeMeasureSpec(tileLayout.tileHeight, MeasureSpec.EXACTLY)
@@ -200,8 +293,21 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
         }
         val index = indexOfChild(focused)
         // Until the next measure, tiles added or removed, or a new geometry, aren't in tileFocus yet.
-        val current = childCount == layoutTileCount && tileGeometry == layoutGeometry
+        val current = childCount == layoutTileCount && tileGeometry == layoutGeometry &&
+            firstFavorites == layoutFirstFavorites && secondFavorites == layoutSecondFavorites &&
+            editingFavorites == layoutEditingFavorites
+        if (arrow != null && index >= 0 && !current && firstFavorites >= 0) return focused
         if (arrow != null && index >= 0 && current) {
+            val favorites = tileLayout as? TileFavorites
+            if (favorites?.atEdge(index, arrow) == true &&
+                (arrow == Direction.LEFT || arrow == Direction.RIGHT) && (focused as? AppTileView)?.held != true
+            ) {
+                sideExit?.invoke(focused, direction)?.let { next ->
+                    tileFocus.forget()
+                    return next
+                }
+                return focused
+            }
             // The focused tile itself where the focus stays, which moves nothing.
             tileFocus.toward(index, arrow)?.let {
                 if (arrow == Direction.DOWN && it == index && (focused as? AppTileView)?.held != true) {
@@ -220,6 +326,24 @@ internal class AppTilesView(context: Context, attrs: AttributeSet?) : ViewGroup(
             }
         }
         return super.focusSearch(focused, direction)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val favorites = tileLayout as? TileFavorites
+        if (editingFavorites && favorites != null) {
+            emptyLinePaint.color = accent
+            val inset = emptyLinePaint.strokeWidth / 2f
+            val left = paddingLeft.toFloat() + scrollX
+            val right = width - paddingRight.toFloat() + scrollX
+            val radius = paints.cornerRadius(favorites.tileHeight)
+            for (row in 0..1) {
+                if ((if (row == 0) favorites.firstCount else favorites.secondCount) != 0) continue
+                val top = paddingTop + row * (favorites.tileHeight + layouts.nameRoom + layouts.gap)
+                canvas.drawRoundRect(left + inset, top + inset, right - inset,
+                    top + favorites.tileHeight - inset, radius, radius, emptyLinePaint)
+            }
+        }
+        super.dispatchDraw(canvas)
     }
 
     override fun requestChildFocus(child: View, focused: View) {

@@ -52,7 +52,7 @@ class HomeRenameTest {
         }
     }
 
-    private fun start(): ActivityController<HomeActivity> = Robolectric.buildActivity(HomeActivity::class.java).setup()
+    private fun start(): ActivityController<HomeActivity> = Robolectric.buildActivity(HomeActivity::class.java).setup().also { it.get().openGridForTest() }
 
     private fun HomeActivity.tiles(): List<AppTileView> {
         val tiles = findViewById<AppTilesView>(R.id.home_apps)

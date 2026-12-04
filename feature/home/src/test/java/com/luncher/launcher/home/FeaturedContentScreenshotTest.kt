@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.view.View
 import android.os.Looper
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentCatalog
@@ -48,6 +50,11 @@ class FeaturedContentScreenshotTest {
         val program = FeaturedSamples.program.copy(posterUri = "content://sample/poster")
         val graph = object : TestHomeGraph(application) {
             override val installedApps = FakeInstalledApps(listOf("games", "movies", "music", "news", "photos", "radio").map(::app))
+            override val appArrangements = FakeAppArrangements(AppArrangement(
+                order = null, hidden = emptyList(),
+                favorites = listOf("games", "movies", "music").map { app(it).launchable },
+                secondFavorites = listOf("news", "photos", "radio").map { app(it).launchable },
+            ))
             override val contentSettings = FakeContentSettings(ContentPreferences(watchNextEnabled = true))
             override val tvContent = FakeTvContent(ContentCatalog(watchNext = listOf(program)))
             override val contentArtwork = FakeContentArtwork(mutableMapOf(checkNotNull(program.posterUri) to poster))
@@ -66,7 +73,7 @@ class FeaturedContentScreenshotTest {
             check(artwork.top == 0 && artwork.height == body.top + body.height)
             check(artwork.visibility == View.VISIBLE)
             if (featuredFocused) {
-                val tile = home.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0)
+                val tile = home.findViewById<AppTilesView>(R.id.home_favorites).getChildAt(0)
                 tile.requestFocusFromTouch()
                 checkNotNull(tile.focusSearch(View.FOCUS_UP)).requestFocus()
             }

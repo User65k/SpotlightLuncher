@@ -24,7 +24,7 @@ feature/home/
     │   │   ├── TopBarView.kt     the top bar: the clock and the settings entry where the appearance puts them
     │   │   ├── ClockView.kt      the top bar's time and date, following the Clock port
     │   │   ├── OutlinedTextView.kt  a text on the wallpaper, with :ui's WallpaperOutline around it
-    │   │   ├── HomeBody.kt      shares the first viewport between a ready header and grid; scrolls to optional content below it
+    │   │   ├── HomeBody.kt      favorites and Featured above content; slides to the separate app grid
     │   │   ├── HomeFeatured.kt  cancellable poster/logo jobs, slideshow navigation, content action and rotation
     │   │   ├── FeaturedContentView.kt  captions and focus outline; FeaturedArtworkView draws slides behind the whole screen
     │   │   ├── HomeContent.kt   follows content opt-ins and provider changes; cancellable reads and visible artwork
@@ -38,7 +38,9 @@ feature/home/
     │   │   ├── HomeWorking.kt    the one window while the wallpaper is drawn again or the tiles' pictures prepared, saying why
     │   │   ├── TileMenu.kt       a tile's menu: the domain's AppActions for its app, those the device can't do
     │   │   │                     dimmed, in a window above, below or beside it, its corners following the tiles'
-    │   │   └── MoveMode.kt       moving an app: keys to the domain's MoveSession, the top bar's title and hint
+    │   │   ├── SharedTileImage.kt  one app's pixels and masks, shared by its grid and favorites tiles
+    │   │   ├── FavoriteMoveMode.kt  favorite-line moves, empty drop targets, and saving through FavoriteMoveSession
+    │   │   └── MoveMode.kt       moving a grid app: keys to the domain's MoveSession, the top bar's title and hint
     │   └── res/                  the focused tile's zoom, or zoom and lift (animator/), the settings gear (its focus
     │                             disc is set in code, in the accent; its dip while pressed, animator/), home_activity.xml, the tile menu's layouts, theme
     │                             (Theme.Luncher.Home.Menu) and animations (anim/), home_* dimensions and strings, and their
@@ -75,8 +77,34 @@ explained in its comments.
 
 ## The home screen
 
-The screen is a top bar that stays in place, with the time and date in the device's language and
-hour format, and below it the TV apps (activities with `MAIN` + `LEANBACK_LAUNCHER`) as tiles of
+The grid and favorites' copies of each app share one `SharedTileImage`: the rendered bitmap,
+prepared masks and fixed shaders, refreshed once when its size or prepared picture changes.
+Their focus, held styling, placement and frosted backdrop remain independent. The state is kept
+only by the live tile views, not in another process-wide image cache.
+
+Favorites are the default app surface. `home_favorites` uses `AppTilesView` with the domain's
+`TileFavorites` layout: two independently ordered horizontal lines, with the second hidden when
+empty except in `FavoriteMoveMode`. Both lines retain the grid's tile size and appearance and
+scroll horizontally rather than wrapping. A lone populated second line is compacted visually;
+editing restores both logical lines so an app can move back to the first.
+
+`HomeBody` keeps `home_apps`, the full app grid, on a separate sliding page. An inactive page is
+invisible and excluded from focus and accessibility search. Left or Right at a favorite line's
+respective edge opens the grid; Back returns to the departed favorite or its nearest remaining
+neighbor. With no favorites, `home_apps_entry` opens the grid and stays reachable even with no
+shown apps. Home ends editing and returns to favorites. Featured and published-content rows stay
+on the favorites page; the top bar is shared by both pages. Each slide updates the tile origins
+so frosted backdrops and menu placement follow their actual positions. Entering the grid cancels
+Featured's pending artwork and rotation until the favorites page returns, keeping the ready slide.
+
+The favorites menu offers Move and Remove from favorites instead of Hide. The grid menu offers
+Add to favorites or Remove from favorites without changing grid order. `FavoriteMoveSession`
+owns reordering and transfers between lines; `FavoriteMoveMode` forwards arrows, holds the tile,
+shows empty drop targets, and saves on OK, Back or stopping. Membership and both line orders live
+in `AppArrangement`, preserving hidden or temporarily missing apps independently of grid order.
+
+The top bar stays in place on both pages, with the time and date in the device's language and
+hour format. Below it, the full app grid contains the TV apps (activities with `MAIN` + `LEANBACK_LAUNCHER`) as tiles of
 their banners, which scroll: by name, as the device's language sorts words, until the user
 reorders them, as many per row as fit at about
 `TileGeometry`'s tile width (154 dp: five on a 16:9 TV, more on a screen wider in dp, e.g. 1080p
@@ -91,7 +119,7 @@ one job, so a new arrangement, image source or top bar item changes one of them:
 | `AppCustomizations` (`:domain`), `PreferencesAppCustomizations` (`:platform`) | what the user set for each app (its name, its tile's picture), and when it changes; kept apart from the arrangement |
 | `Appearance` (`:domain`) | how the home screen looks, as the user set it in the [appearance editor](../settings/README.md#appearance), in parts: `TileGeometry` (the tiles' width, the gap between them, their vertical and horizontal alignment, whether the app names show: below the focused tile, below every tile, or not at all), `TileStyle` (their corners: a radius, 16 dp by default, or round ends; the focus frame: on by default, else the focused tile lifted), `TopBarAppearance` (whether the time and the date show, the clock's side, the time's side of the date), `Background` (the wallpaper: a picture of the picture library, or none, its fit, position, dim and blur). [Below](#appearance): how each part is applied. |
 | `AppearanceSettings` (`:domain`), `PreferencesAppearanceSettings` (`:platform`) | the stored appearance, and when it changes |
-| `TileLayout`, `TileLayouts` (`:domain`) | where each tile goes and how big it is; `TileGrid` is the only one so far, with as many columns as fit tiles of about the geometry's width (`TileGrid.columnsFor`), so tiles keep their size next to the top bar's text on any screen. `TileLayouts` is the only place that picks the arrangement, for the tiles' places and for moving an app alike. |
+| `TileLayout`, `TileLayouts` (`:domain`) | where each tile goes and how big it is; `TileGrid` lays out the full app list, while `TileFavorites` keeps two independent horizontal lines. The grid has with as many columns as fit tiles of about the geometry's width (`TileGrid.columnsFor`), so tiles keep their size next to the top bar's text on any screen. `TileLayouts` is the only place that picks the arrangement, for the tiles' places and for moving an app alike. |
 | `TileFocus` (`:domain`) | where each arrow takes the focus among the tiles ([below](#focus)) |
 | `AppTilesView` | lays tiles out where the `TileLayout` says, moves the focus where the `TileFocus` says, and scrolls to the focused one; holds the `TilePaints` its tiles share |
 | `bannerFor` (`:domain`) | which image a tile shows: the app's banner, the card of its icon and name for an app without one, or a picture of the library the user chose for it ([below](#a-tiles-picture)) |
@@ -190,8 +218,8 @@ translucent, they took a light picture's colors, muddy inside their dark edge. T
 preview draws the date's block alike.
 
 The bar itself isn't focusable. An item that should be reachable with the D-pad (the settings
-gear) is a focusable view in it. Up from the first row of tiles reaches a ready featured
-slideshow, then the gear; without a slideshow it reaches the gear directly ([Focus](#focus)). In the bar, Left and Right move only among its
+gear) is a focusable view in it. Up from the first favorites line reaches a ready featured
+slideshow, then the gear; without a slideshow, and from the grid, it reaches the gear directly ([Focus](#focus)). In the bar, Left and Right move only among its
 items, in the order they're laid out, and do nothing at its ends, where Android's search would go
 on to a tile below; Down goes back to the tiles. Focus in the bar stays there when the apps change
 on a return to the home screen; otherwise it stays on the same app.

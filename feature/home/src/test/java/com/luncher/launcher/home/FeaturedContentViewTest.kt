@@ -12,6 +12,8 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import com.luncher.domain.apps.FakeAppImages
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentCatalog
@@ -389,6 +391,11 @@ class FeaturedContentViewTest {
         val program = FeaturedSamples.program.copy(posterUri = "content://sample/poster", watchNextType = WatchNextType.NEW)
         val graph = object : TestHomeGraph(application) {
             override val installedApps = FakeInstalledApps((1..30).map { app("app%02d".format(it)) })
+            override val appArrangements = FakeAppArrangements(AppArrangement(
+                order = null, hidden = emptyList(),
+                favorites = (1..5).map { app("app%02d".format(it)).launchable },
+                secondFavorites = (6..10).map { app("app%02d".format(it)).launchable },
+            ))
             override val contentSettings = FakeContentSettings(ContentPreferences(watchNextEnabled = true))
             override val tvContent = FakeTvContent(ContentCatalog(watchNext = listOf(program)))
             override val contentArtwork = FakeContentArtwork(mutableMapOf(checkNotNull(program.posterUri) to poster))
@@ -402,7 +409,7 @@ class FeaturedContentViewTest {
             repeat(5) { graph.jobs.runAll(); shadowOf(Looper.getMainLooper()).idle() }
             val home = controller.get()
             val body = home.findViewById<HomeBody>(R.id.home_body)
-            val grid = home.findViewById<AppTilesView>(R.id.home_apps)
+            val grid = home.findViewById<AppTilesView>(R.id.home_favorites)
             val header = home.findViewById<FeaturedContentView>(R.id.home_featured)
             grid.getChildAt(0).requestFocusFromTouch()
             advance(1_000)
@@ -421,7 +428,7 @@ class FeaturedContentViewTest {
             assertEquals((root.height * .8f).toInt(), header.artworkHeight)
             assertTrue("Artwork is drawn before the top bar and body", root.indexOfChild(rootArtwork) < root.indexOfChild(body.parent as View))
             val before = render(root, Color.MAGENTA)
-            grid.scrollTo(0, 120)
+            grid.scrollTo(120, 0)
             val after = render(root, Color.MAGENTA)
             try {
                 val x = root.width - 4 // Clear of tiles and text, including the top bar's gear.

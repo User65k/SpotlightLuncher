@@ -3,7 +3,7 @@
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Artwork starts at the screen's top, under the fixed bar as well as the scrolling body.
-         The caption stays in HomeBody, so loading and opting out never move the original grid. -->
+         The caption stays on the favorites page and slides away with it when the grid opens. -->
     <com.luncher.launcher.home.FeaturedArtworkView
         android:id="@+id/home_featured_artwork"
         android:layout_width="match_parent"
@@ -120,9 +120,39 @@
                 android:visibility="gone" />
 
             <com.luncher.launcher.home.AppTilesView
+                android:id="@+id/home_favorites"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingLeft="@dimen/screen_padding_horizontal"
+                android:paddingTop="@dimen/home_tiles_padding_top"
+                android:paddingRight="@dimen/screen_padding_horizontal"
+                android:paddingBottom="@dimen/home_padding_vertical" />
+
+            <!-- No favorites: a normal-sized tile opens the separate app grid. HomeBody gives
+                 it the tile's shape and focused frame; the activity owns its click listener. -->
+            <TextView
+                android:id="@+id/home_apps_entry"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:textAlignment="gravity"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="@string/home_favorites_apps"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/home_empty_text"
+                android:stateListAnimator="@animator/home_tile_focus" />
+
+            <com.luncher.launcher.home.AppTilesView
                 android:id="@+id/home_apps"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
+                android:visibility="invisible"
+                android:descendantFocusability="blocksDescendants"
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:paddingLeft="@dimen/screen_padding_horizontal"

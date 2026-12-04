@@ -18,7 +18,7 @@ import com.luncher.domain.apps.HomeApp
 import com.luncher.domain.apps.PreparedTileImages
 import com.luncher.domain.apps.bannerFor
 import com.luncher.domain.layout.PixelBounds
-import com.luncher.domain.layout.TileSize
+
 import com.luncher.launcher.ui.FOCUSED_TILE_ZOOM
 import com.luncher.launcher.ui.OkHold
 import com.luncher.launcher.ui.TileParts
@@ -29,7 +29,7 @@ import com.luncher.launcher.ui.TilePainter
  * [TilePaints.framed] says, a frame inside its edge or a shadow, as if lifted: as big either way,
  * since the frame takes no room outside the tile. The image is drawn at the tile's size whenever
  * that size changes (the number of columns, for example), so drawing the tile is a single bitmap
- * copy. :ui's [TilePainter] draws it, from the tile's own [TileParts], made with each image: with
+ * copy. :ui's [TilePainter] draws it, from [sharedImage]'s [TileParts], made with each image: with
  * rounded corners ([TilePaints]), the same bitmap fills a rounded rectangle through a shader made
  * with it, and the frame and the shadow follow the corners: a new radius only redraws, with the
  * image as it is.
@@ -70,6 +70,7 @@ internal class AppTileView(
     private val tiles: PreparedTileImages<Bitmap>,
     /** Shared by every tile: the painter, the name's paint, the corners and whether the focused tile is framed. */
     private val paints: TilePaints,
+    val sharedImage: SharedTileImage = SharedTileImage(),
 ) : View(context) {
 
     /**
@@ -84,11 +85,6 @@ internal class AppTileView(
     /** The picture of the library the user chose for the tile, if any. */
     private val picture: Banner.Picture? = banner as? Banner.Picture
 
-    /** The app's own image: shown without a picture, and while the picture isn't prepared. */
-    private val own: Banner.Own = picture?.own ?: banner as Banner.Own
-
-    /** Whether [picture] is being prepared, the tile showing its app's own image meanwhile. */
-    private var waitsForPicture = false
 
     /** The app's name as it fits the tile's width, and where it starts: set with each new size. */
     private var name = ""
@@ -226,15 +222,13 @@ internal class AppTileView(
      */
     fun followPreparing() {
         if (picture == null) return
-        if (tiles.preparing(app.launchable)) {
-            waitsForPicture = true
-        } else if (waitsForPicture) {
-            waitsForPicture = false
-            render(width, height)
-            chooseAnimator()
-            invalidateOutline()
-            invalidate()
-        }
+        sharedImage.followPreparing(app, tiles)
+        val previous = parts
+        render(width, height)
+        if (parts === previous) return
+        chooseAnimator()
+        invalidateOutline()
+        invalidate()
     }
 
     /**
@@ -242,13 +236,7 @@ internal class AppTileView(
      * the app's own image; none while the tile has no size.
      */
     private fun render(w: Int, h: Int) {
-        val prepared = if (w > 0 && h > 0) picture?.let { tiles.read(app.launchable, it.drawing(TileSize(w, h))) } else null
-        waitsForPicture = picture != null && prepared == null && tiles.preparing(app.launchable)
-        parts = when {
-            w <= 0 || h <= 0 -> null
-            prepared != null -> paints.painter.parts(prepared.image, prepared.seeThrough, prepared.shape, picture!!.look)
-            else -> paints.painter.parts(images.render(app, own, w, h))
-        }
+        parts = sharedImage.read(app, images, tiles, paints.painter, w, h)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

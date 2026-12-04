@@ -66,6 +66,10 @@ class HomeActivity : Activity() {
     private lateinit var content: HomeContent
     private lateinit var topBar: TopBarView
     private lateinit var tiles: AppTilesView
+    private lateinit var favorites: AppTilesView
+    private lateinit var favoriteMove: FavoriteMoveMode
+    private val moving: Boolean get() = move.active || favoriteMove.active
+    private var shownFavorites: List<HomeApp>? = null
     private lateinit var clockView: ClockView
     private lateinit var settingsEntry: View
     private lateinit var empty: TextView
@@ -93,7 +97,7 @@ class HomeActivity : Activity() {
 
     // Hidden or shown in the settings, over the home screen, or hidden from a tile's menu: shown at
     // once. Not while moving an app, whose own save this is, with the tiles showing it already.
-    private val showArrangement: () -> Unit = { if (!move.active) refresh() }
+    private val showArrangement: () -> Unit = { if (!moving) refresh() }
 
     /** Apps installed, updated or removed while the user moves an app, read when the mode ends. */
     private var appsChangedWhileMoving = false
@@ -101,7 +105,7 @@ class HomeActivity : Activity() {
     // Installed, updated or removed, or renamed, while shown: shown at once, or, while moving an
     // app, whose tiles are the user's work in progress, once it ends.
     private val showAppChanges: () -> Unit = {
-        if (move.active) appsChangedWhileMoving = true else refresh()
+        if (moving) appsChangedWhileMoving = true else refresh()
     }
 
     // A tile's picture prepared while shown: that tile drawn again with it, the others as they are.
@@ -124,7 +128,7 @@ class HomeActivity : Activity() {
         val tile = it as AppTileView
         val menu = menu ?: TileMenu(this).also { menu = it }
         menu.style(colorRoles(shownTheme ?: appearanceSettings.read().theme), tiles.tileStyle.corners)
-        menu.show(tile, appActions(arranged, tile.app, appInfoScreen.exists())) { action -> act(action, tile) }
+        menu.show(tile, appActions(arranged, tile.app, appInfoScreen.exists(), inFavorites = tile.parent === favorites)) { action -> act(action, tile) }
         true
     }
 
@@ -134,17 +138,28 @@ class HomeActivity : Activity() {
         animations = window.attributes.windowAnimations   // the theme's, once the window has its content
         topBar = findViewById(R.id.home_top_bar)
         tiles = findViewById(R.id.home_apps)
+        favorites = findViewById(R.id.home_favorites)
         empty = findViewById(R.id.home_empty)
         clockView = findViewById(R.id.home_clock)
         settingsEntry = findViewById(R.id.home_settings)
         settingsEntry.setOnClickListener { openSettings() }
         body = findViewById(R.id.home_body)
-        body.scrolled = { scroll -> empty.visibility = if (shown?.isEmpty() == true && scroll == 0) View.VISIBLE else View.GONE }
+        body.scrolled = { _ -> arranged?.let(::showWhyEmpty) }
+        findViewById<View>(R.id.home_apps_entry).setOnClickListener {
+            body.openGrid(it)
+            arranged?.let(::showWhyEmpty)
+        }
+        favorites.sideExit = { from, direction ->
+            body.openGrid(from, direction).also { arranged?.let(::showWhyEmpty) }
+        }
         content = HomeContent(body, findViewById(R.id.home_content_rows), settingsEntry, graph, ::openContentMenu)
-        tiles.belowGrid = { from -> if (move.active) null else body.leaveGrid(from) }
-        tiles.aboveGrid = { from -> if (move.active) null else body.aboveGrid(from) }
+        tiles.belowGrid = { from -> if (moving) null else body.leaveGrid(from) }
+        tiles.aboveGrid = { from -> if (moving) null else body.aboveGrid(from) }
         topBar.below = body::belowTopBar
-        wallpaper = HomeWallpaper(this, graph.wallpaper, ::showOnPicture) { tiles.frost = it }
+        wallpaper = HomeWallpaper(this, graph.wallpaper, ::showOnPicture) {
+                    tiles.frost = it
+                    favorites.frost = it
+                }
         working = HomeWorking(this, graph.wallpaper, tileImages)
         move = MoveMode(
             tiles,
@@ -154,13 +169,24 @@ class HomeActivity : Activity() {
             arrangements,
             onEnd = ::movingEnded,
         )
-        // A home activity must not finish on Back: Back only ends moving an app. From Android 16
+        favoriteMove = FavoriteMoveMode(
+            favorites,
+            normalBar = listOf(clockView, settingsEntry),
+            title = findViewById(R.id.home_move_title),
+            hint = findViewById(R.id.home_move_hint),
+            arrangements,
+            onEnd = {
+                appsChangedWhileMoving = false
+                refresh()
+            },
+        )
+        // A home activity must not finish on Back: end moving first, then return to favorites. From Android 16
         // (API 36) on, Back no longer calls onBackPressed in apps targeting it, nor reaches them
         // as a key, and closes the activity unless a callback takes it; before that,
         // onBackPressed below does.
         if (Build.VERSION.SDK_INT >= 36) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-                move.back()
+                back()
             }
         }
     }
@@ -203,6 +229,7 @@ class HomeActivity : Activity() {
         menu?.dismiss()
         renameDialog?.dismiss()
         move.end()
+        favoriteMove.end()
         clockView.stop()
         wallpaper.stop()
         working.stop()
@@ -220,6 +247,9 @@ class HomeActivity : Activity() {
         menu?.dismiss()
         renameDialog?.dismiss()
         move.end()
+        favoriteMove.end()
+        body.closeGrid()
+        arranged?.let(::showWhyEmpty)
     }
 
     private fun openContentMenu(program: ContentProgram) {
@@ -245,7 +275,7 @@ class HomeActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        move.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+        favoriteMove.dispatchKeyEvent(event) || move.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
 
     /**
      * Reads the apps again: apps may have been installed or removed, hidden or shown in the
@@ -257,6 +287,7 @@ class HomeActivity : Activity() {
         content.apps(arranged)
         // Unchanged, as on most returns to the home screen: keep the tiles, their images and focus.
         if (arranged.shown != shown) show(arranged.shown)
+        showFavorites(arranged)
         showWhyEmpty(arranged)
         prepareTiles()
     }
@@ -274,13 +305,17 @@ class HomeActivity : Activity() {
 
     /** Each tile whose picture was prepared since it was drawn without it, drawn again with it. */
     private fun followTileImages() {
-        for (i in 0 until tiles.childCount) (tiles.getChildAt(i) as AppTileView).followPreparing()
+        for (page in arrayOf(tiles, favorites)) {
+            for (i in 0 until page.childCount) (page.getChildAt(i) as AppTileView).followPreparing()
+        }
     }
 
     private fun show(appearance: Appearance) {
         tiles.tileGeometry = appearance.tileGeometry
+        favorites.tileGeometry = appearance.tileGeometry
         content.geometry(appearance.tileGeometry)
         tiles.tileStyle = appearance.tileStyle
+        favorites.tileStyle = appearance.tileStyle
         topBar.appearance = appearance.topBar
         wallpaper.show(appearance.background)
         showTheme(appearance.theme)
@@ -298,6 +333,7 @@ class HomeActivity : Activity() {
         shownTheme = theme
         val roles = colorRoles(theme)
         tiles.accent = roles.homeAccent
+        favorites.accent = roles.homeAccent
         content.accent(roles.homeAccent)
         settingsEntry.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
@@ -323,7 +359,9 @@ class HomeActivity : Activity() {
     private fun act(action: AppAction, tile: AppTileView) {
         val arranged = arranged ?: return
         when (action) {
-            AppAction.Move -> move.start(arranged, tile)
+            AppAction.Move -> if (tile.parent === favorites) favoriteMove.start(arranged, tile) else move.start(arranged, tile)
+            AppAction.AddFavorite -> arrangements.save(arranged.favorite(tile.app))
+            AppAction.RemoveFavorite -> arrangements.save(arranged.unfavorite(tile.app))
             // Stored, and shown as any change of the arrangement is (showArrangement).
             AppAction.Hide -> arrangements.save(arranged.hide(tile.app).arrangement)
             AppAction.Rename -> askName(tile.app)
@@ -332,7 +370,7 @@ class HomeActivity : Activity() {
             // Full-screen, so the home screen is stopped meanwhile, and shows the tile as stored once
             // it's back (onStart). Its preview shows the tile where it is here, over that part of the wallpaper.
             AppAction.TileBanner -> Handover.toScreen {
-                startActivity(TileBannerActivity.intent(this, tile.app.launchable, tiles.placeOf(tile)))
+                startActivity(TileBannerActivity.intent(this, tile.app.launchable, (tile.parent as AppTilesView).placeOf(tile)))
                 true
             }
             AppAction.Info -> Handover.toScreen { openAppInfo(tile.app) }
@@ -428,10 +466,38 @@ class HomeActivity : Activity() {
         // The focused app gone (hidden, uninstalled): the tile now in its place, or the last one;
         // without tiles, the settings entry.
         val index = apps.indexOfFirst { it.launchable == focused }.takeIf { it >= 0 } ?: focusedIndex.coerceAtMost(apps.size - 1)
-        if (!outsideGridFocused) (tiles.getChildAt(index) ?: settingsEntry).requestFocus()
+        if (body.gridOpen && !outsideGridFocused) (tiles.getChildAt(index) ?: settingsEntry).requestFocus()
     }
 
-    /** Without tiles, says why: nothing installed, or everything hidden (and where to show apps again). */
+    private fun showFavorites(arranged: ArrangedApps) {
+        val apps = arranged.favorites + arranged.secondFavorites
+        val counts = arranged.favorites.size to arranged.secondFavorites.size
+        if (apps == shownFavorites && favorites.favoriteRows == counts) return
+        val focusedTile = favorites.focusedChild as? AppTileView
+        val focused = focusedTile?.app?.launchable
+        val focusedIndex = focusedTile?.let(favorites::indexOfChild) ?: 0
+        val restoreFocus = !body.gridOpen && (favorites.hasFocus() || shownFavorites == null && !topBar.hasFocus() && !body.contentHasFocus)
+        if (menu?.app?.launchable == focused && apps != shownFavorites) menu?.dismiss()
+        val kept = (0 until favorites.childCount).map { favorites.getChildAt(it) as AppTileView }.associateBy { it.app }
+        favorites.removeAllViews()
+        favorites.favoriteRows = counts
+        val gridTiles = (0 until tiles.childCount).map { tiles.getChildAt(it) as AppTileView }.associateBy { it.app }
+        for (app in apps) favorites.addView(
+            kept[app] ?: AppTileView(this, app, images, tileImages, favorites.paints, checkNotNull(gridTiles[app]).sharedImage).apply {
+                setOnClickListener(openApp)
+                setOnLongClickListener(openMenu)
+            },
+        )
+        shownFavorites = apps
+        body.favoritesChanged()
+        if (restoreFocus) {
+            val index = apps.indexOfFirst { it.launchable == focused }.takeIf { it >= 0 }
+                ?: focusedIndex.coerceAtMost(apps.size - 1)
+            (favorites.getChildAt(index) ?: findViewById<View>(R.id.home_apps_entry)).requestFocus()
+        }
+    }
+
+    /** Without grid tiles, says why: nothing installed, or everything hidden. */
     private fun showWhyEmpty(arranged: ArrangedApps) {
         if (arranged.shown.isNotEmpty()) {
             empty.visibility = View.GONE
@@ -442,7 +508,7 @@ class HomeActivity : Activity() {
         } else {
             getString(R.string.home_all_hidden, getString(SettingsR.string.settings_title), getString(SettingsR.string.settings_hide_apps))
         }
-        empty.visibility = if (body.scrollY == 0) View.VISIBLE else View.GONE
+        empty.visibility = if (body.gridOpen && body.scrollY == 0) View.VISIBLE else View.GONE
     }
 
     private fun open(app: HomeApp) {
@@ -483,7 +549,16 @@ class HomeActivity : Activity() {
     // (OnBackInvokedCallback). Doesn't call super, which would close the home screen.
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() = move.back()
+    override fun onBackPressed() = back()
+
+    private fun back() {
+        when {
+            favoriteMove.active -> favoriteMove.back()
+            move.active -> move.back()
+            body.gridOpen -> body.closeGrid()
+        }
+        arranged?.let(::showWhyEmpty)
+    }
 }
 
 /** How long after the home screen is back its window has its own animations again, in ms: Android's transition starts well within it. */

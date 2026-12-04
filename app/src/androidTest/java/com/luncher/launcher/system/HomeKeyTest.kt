@@ -16,6 +16,7 @@ import com.luncher.launcher.home.HomeActivity
 import com.luncher.launcher.settings.SettingsActivity
 import com.luncher.launcher.testing.focus
 import com.luncher.launcher.testing.longPressOk
+import com.luncher.launcher.testing.openAppsGrid
 import com.luncher.launcher.testing.resolvedActivity
 import com.luncher.launcher.testing.resolvedHome
 import com.luncher.launcher.testing.waitForDialogFocus
@@ -304,8 +305,7 @@ class HomeKeyTest {
         // the menu the long press opens. Seen with a focused tile, so it's laid out (its window
         // can get the focus before that, and a long press sent then was lost), and its window has
         // the focus: keys go there.
-        device.waitUntil(Until.hasObject(By.pkg(LUNCHER).focused(true)), TIMEOUT_MS) { "Luncher isn't in front" }
-        waitForFocus(HomeActivity::class.java)
+        device.openAppsGrid()
         val home = focus()
         longPressOk()   // on the focused app
         device.waitUntil(Until.hasObject(TILE_MENU), TIMEOUT_MS) { "The tile's menu didn't open" }
@@ -315,6 +315,26 @@ class HomeKeyTest {
 
         device.waitUntil(Until.gone(TILE_MENU), TIMEOUT_MS) { "The tile's menu didn't close" }
         assertTrue("The settings entry isn't there", device.hasObject(By.res(LUNCHER, "home_settings")))
+        waitForTheFavoritesPage()
+    }
+
+    @Test
+    fun homeKey_returnsFromTheAppsGridToFavorites() {
+        device.openAppsGrid()
+
+        device.pressHome()
+
+        waitForTheFavoritesPage()
+    }
+
+    private fun waitForTheFavoritesPage() {
+        device.waitUntil(Until.hasObject(By.res(LUNCHER, "home_apps_entry").focused(true)), TIMEOUT_MS) {
+            "Home didn't return to the default favorites page's Apps entry"
+        }
+        device.waitUntil(Until.gone(By.res(LUNCHER, "home_apps")), TIMEOUT_MS) {
+            "The app grid is still visible after Home"
+        }
+        waitForFocus(HomeActivity::class.java)
     }
 
     private companion object {

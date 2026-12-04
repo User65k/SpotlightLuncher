@@ -61,7 +61,11 @@ class HomeFeaturedIntegrationTest {
     private val jobs = ManualJobs()
     private val artwork = FakeContentArtwork<Bitmap>()
     private val sources = FakeContentSourceImages<Bitmap>()
-    private val arrangements = FakeAppArrangements()
+    private val arrangements = FakeAppArrangements(AppArrangement(
+        order = null, hidden = emptyList(),
+        favorites = (1..5).map { app("app%02d".format(it)).launchable },
+        secondFavorites = (6..10).map { app("app%02d".format(it)).launchable },
+    ))
     private val installed = FakeInstalledApps((1..12).map { app("app%02d".format(it)) } + app("movies") + app("series"))
     private val launcher = FakeContentLauncher()
     private val enabled = ContentPreferences(watchNextEnabled = true, channelsEnabled = true)
@@ -122,7 +126,7 @@ class HomeFeaturedIntegrationTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
     private fun header() = home.findViewById<FeaturedContentView>(R.id.home_featured)
     private fun body() = home.findViewById<HomeBody>(R.id.home_body)
-    private fun grid() = home.findViewById<AppTilesView>(R.id.home_apps)
+    private fun grid() = home.findViewById<AppTilesView>(R.id.home_favorites)
     private fun rows(): List<ContentRowView> {
         val column = home.findViewById<LinearLayout>(R.id.home_content_rows)
         return (0 until column.childCount).map { column.getChildAt(it) as ContentRowView }
@@ -194,6 +198,50 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
+    fun `opening Apps cancels a pending Featured image and resumes it only on return`() {
+        settings.save(enabled)
+        start()
+        step(JobPriority.CONTENT)
+        assertEquals(listOf(JobPriority.FEATURED_ARTWORK), jobs.pendingPriorities())
+
+        body().openGrid(grid().getChildAt(0), View.FOCUS_RIGHT)
+        idle()
+        assertEquals(0, jobs.pending)
+        jobs.runAll()
+        idle()
+        assertTrue(artwork.requests.isEmpty())
+        assertNull(header().program)
+
+        body().closeGrid()
+        idle()
+        step(JobPriority.FEATURED_ARTWORK)
+        step(JobPriority.FEATURED_ARTWORK)
+        assertEquals(featured, header().program)
+    }
+
+    @Test
+    fun `the hidden Featured slideshow neither rotates nor loads while Apps is open`() {
+        val next = program(101, otherSource, WatchNextType.NEW)
+        content.catalog = ContentCatalog(watchNext = listOf(featured, next))
+        artwork.images[checkNotNull(next.posterUri)] = bitmap()
+        sources.images[otherSource] = bitmap()
+        ready()
+        val requests = artwork.requests.size
+        body().openGrid(grid().getChildAt(0), View.FOCUS_RIGHT)
+        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
+        body().computeScroll()
+        jobs.runAll()
+        idle()
+        assertEquals(requests, artwork.requests.size)
+        assertEquals(featured, header().program)
+        assertEquals(0, jobs.pending)
+        body().closeGrid()
+        idle()
+        assertEquals(featured, header().program)
+    }
+
+    @Test
     fun `default opt outs leave no featured space or image job at real startup`() {
         start()
         assertNoHeaderSpace()
@@ -205,7 +253,7 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
-    fun `startup keeps the full grid until both the poster and source logo result are delivered`() {
+    fun `startup keeps the full favorites viewport until both the poster and source logo result are delivered`() {
         settings.save(enabled)
         start()
         val originalBar = bounds(home.findViewById(R.id.home_top_bar))
@@ -306,7 +354,7 @@ class HomeFeaturedIntegrationTest {
         keepRowsIndependentOfFeatured()
         ready()
         val row = rows().single().row
-        arrangements.save(AppArrangement(order = null, hidden = listOf(app("movies").launchable)))
+        arrangements.save(arrangements.read().copy(hidden = listOf(app("movies").launchable)))
         assertEquals(View.GONE, header().visibility)
         assertNull(header().program)
         assertEquals(row, rows().single().row)
@@ -515,7 +563,8 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
-    fun `the ready header is focusable without taking focus and grid and content round trips keep their tile`() {
+    @Suppress("DEPRECATION") // Exercise the activity's Back entry point as well as focus search.
+    fun `the ready header is focusable without taking focus and favorites and content round trips keep their tile`() {
         content.catalog = content.catalog.copy(channels = listOf(ContentChannel(1, otherSource, "Series",
             listOf(program(200, otherSource, WatchNextType.CONTINUE).copy(watchNextType = null)))))
         ready()
@@ -564,6 +613,29 @@ class HomeFeaturedIntegrationTest {
         assertEquals(0, body().scrollY)
         assertEquals(originalBar, bounds(bar))
         assertEquals(View.VISIBLE, header().visibility)
+
+        val opened = checkNotNull(lastTile.focusSearch(View.FOCUS_RIGHT))
+        opened.requestFocus()
+        settle()
+        val apps = home.findViewById<AppTilesView>(R.id.home_apps)
+        assertTrue(body().gridOpen)
+        assertSame(apps, opened.parent)
+        assertEquals(0, apps.top)
+        assertEquals(body().height, apps.height)
+        assertEquals(View.INVISIBLE, header().visibility)
+        assertEquals(View.INVISIBLE, home.findViewById<View>(R.id.home_content_rows).visibility)
+        assertFalse(header().requestFocus())
+        assertFalse(first.requestFocus())
+        assertNull(apps.aboveGrid?.invoke(apps.getChildAt(0)))
+        assertNull(apps.belowGrid?.invoke(apps.getChildAt(apps.childCount - 1)))
+        assertSame(gear, apps.getChildAt(0).focusSearch(View.FOCUS_UP))
+        assertSame(apps.getChildAt(apps.childCount - 1), apps.getChildAt(apps.childCount - 1).focusSearch(View.FOCUS_DOWN))
+        home.onBackPressed()
+        settle()
+        assertFalse(body().gridOpen)
+        assertSame(lastTile, home.window.decorView.findFocus())
+        assertEquals(View.VISIBLE, header().visibility)
+        assertEquals(originalBar, bounds(bar))
     }
 
     private fun anotherFeatured(): ContentProgram {

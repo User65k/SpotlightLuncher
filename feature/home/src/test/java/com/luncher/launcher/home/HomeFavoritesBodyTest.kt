@@ -1,0 +1,218 @@
+package com.luncher.launcher.home
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.FakeAppImages
+import com.luncher.domain.apps.FakeInstalledApps.Companion.app
+import com.luncher.domain.apps.homeApps
+import com.luncher.domain.content.ContentProgram
+import com.luncher.domain.content.ContentRow
+import com.luncher.launcher.testing.TV_1080P
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
+import java.util.Locale
+import com.luncher.launcher.ui.R as UiR
+
+/** Exercises view plumbing without the activity's arrangement listeners or menu integration. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "en-rUS-$TV_1080P")
+class HomeFavoritesBodyTest {
+    private lateinit var controller: ActivityController<Activity>
+    private lateinit var body: HomeBody
+    private lateinit var grid: AppTilesView
+    private lateinit var favorites: AppTilesView
+    private lateinit var entry: View
+    private lateinit var header: FeaturedContentView
+    private lateinit var rows: LinearLayout
+    private lateinit var graph: TestHomeGraph
+    private val installed = listOf("a", "b", "c", "d").map { app(it) }
+    private val apps = homeApps(installed, "launcher", AppArrangement.NONE, emptyMap(), Locale.US).shown
+    private val images = FakeAppImages<Bitmap> { _, _, width, height -> Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }
+
+    @Before
+    fun setUp() {
+        controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        activity.setTheme(UiR.style.Theme_Luncher)
+        activity.setContentView(R.layout.home_activity)
+        body = activity.findViewById(R.id.home_body)
+        grid = activity.findViewById(R.id.home_apps)
+        favorites = activity.findViewById(R.id.home_favorites)
+        entry = activity.findViewById(R.id.home_apps_entry)
+        header = activity.findViewById(R.id.home_featured)
+        rows = activity.findViewById(R.id.home_content_rows)
+        graph = TestHomeGraph(activity)
+        grid.tileGeometry = topLeftTiles
+        favorites.tileGeometry = topLeftTiles
+        favorites.sideExit = body::openGrid
+        for (app in apps) grid.addView(AppTileView(activity, app, images, graph.preparedTileImages, grid.paints))
+        controller.visible()
+        layoutBody()
+    }
+
+    @After
+    fun tearDown() { controller.pause().stop().destroy() }
+
+    private fun layoutBody() {
+        shadowOf(Looper.getMainLooper()).idle()
+        val width = controller.get().window.decorView.width.coerceAtLeast(1920)
+        val height = body.height.coerceAtLeast(800)
+        body.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        body.layout(0, 0, width, height)
+    }
+
+    private fun addFavorites(count: Int = 3) {
+        for (app in apps.take(count)) favorites.addView(AppTileView(controller.get(), app, images, graph.preparedTileImages, favorites.paints))
+        favorites.favoriteRows = count to 0
+        body.favoritesChanged()
+        layoutBody()
+    }
+
+    private fun finishSlide() {
+        layoutBody()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        body.computeScroll()
+    }
+
+    @Test
+    fun `the default page has an Apps tile and no focusable grid`() {
+        assertFalse(body.gridOpen)
+        assertEquals(View.VISIBLE, entry.visibility)
+        assertEquals(View.INVISIBLE, grid.visibility)
+        assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, grid.descendantFocusability)
+        assertSame(entry, body.belowTopBar(grid.getChildAt(0)))
+        assertEquals(-body.width.toFloat(), grid.translationX)
+        val focusables = ArrayList<View>()
+        body.addFocusables(focusables, View.FOCUS_DOWN)
+        assertTrue(entry in focusables)
+        assertFalse(focusables.any { it.parent === grid })
+        addFavorites()
+        assertEquals(View.GONE, entry.visibility)
+        assertSame(favorites.getChildAt(0), body.belowTopBar(grid.getChildAt(0)))
+    }
+
+    @Test
+    fun `each chosen side opens the grid and Back restores the departed favorite`() {
+        addFavorites()
+        for (direction in listOf(View.FOCUS_LEFT, View.FOCUS_RIGHT)) {
+            val departed = favorites.getChildAt(if (direction == View.FOCUS_LEFT) 0 else 2)
+            departed.requestFocusFromTouch()
+            val target = favorites.focusSearch(departed, direction)
+            assertTrue(body.gridOpen)
+            assertSame(grid, target?.parent)
+            assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, favorites.descendantFocusability)
+            val focusables = ArrayList<View>()
+            body.addFocusables(focusables, View.FOCUS_DOWN)
+            assertFalse(focusables.any { it.parent === favorites })
+            finishSlide()
+            assertEquals(0f, grid.translationX)
+            assertEquals(View.INVISIBLE, favorites.visibility)
+            assertEquals(body.height, grid.height)
+            assertSame(departed, body.closeGrid())
+            assertTrue(departed.isFocused)
+            finishSlide()
+            assertFalse(body.gridOpen)
+            assertEquals(View.INVISIBLE, grid.visibility)
+            assertEquals(0f, favorites.translationX)
+        }
+    }
+
+    @Test
+    fun `return finds a replacement view by identity and then a nearest surviving favorite`() {
+        addFavorites()
+        val departed = favorites.getChildAt(1) as AppTileView
+        body.openGrid(departed)
+        favorites.removeView(departed)
+        val replacement = AppTileView(controller.get(), departed.app, images, graph.preparedTileImages, favorites.paints)
+        favorites.addView(replacement, 1)
+        body.favoritesChanged()
+        assertSame(replacement, body.closeGrid())
+        body.openGrid(replacement)
+        favorites.removeView(replacement)
+        favorites.favoriteRows = 2 to 0
+        body.favoritesChanged()
+        assertSame(favorites.getChildAt(1), body.closeGrid())
+    }
+
+    @Test
+    fun `removing all favorites while the grid is open restores the Apps entry`() {
+        addFavorites()
+        body.openGrid(favorites.getChildAt(1))
+        favorites.removeAllViews()
+        favorites.favoriteRows = 0 to 0
+        body.favoritesChanged()
+        finishSlide()
+        assertEquals(View.GONE, entry.visibility)
+        assertSame(entry, body.closeGrid())
+        assertTrue(entry.isFocused)
+        finishSlide()
+        assertEquals(View.VISIBLE, entry.visibility)
+    }
+
+    @Test
+    fun `Featured and content navigation return to the entry without casting it to an app`() {
+        val program = ContentProgram(1, "publisher", "Featured", "intent:#Intent;end")
+        val image = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        header.show(program, "Publisher", image, null, crossfade = false)
+        val row = ContentRowView(controller.get(), ContentRow("watch_next", "Watch Next", listOf(program)),
+            emptyMap(), graph, Handler(Looper.getMainLooper())) { _, _ -> null }
+        rows.addView(row)
+        layoutBody()
+        assertSame(header, body.aboveGrid(entry))
+        assertSame(entry, body.focusSearch(header, View.FOCUS_DOWN))
+        assertSame(row.cardAt(0), body.leaveGrid(entry))
+        assertSame(entry, body.returnToGrid())
+        body.openGrid(entry, View.FOCUS_RIGHT)
+        assertNull(body.aboveGrid(grid.getChildAt(0)))
+        assertNull(body.leaveGrid(grid.getChildAt(0)))
+        finishSlide()
+        assertEquals(View.INVISIBLE, header.visibility)
+        assertEquals(View.INVISIBLE, rows.visibility)
+        assertSame(entry, body.closeGrid())
+        finishSlide()
+        assertEquals(View.VISIBLE, header.visibility)
+        assertEquals(View.VISIBLE, rows.visibility)
+        assertTrue(favorites.top > 0)
+        assertEquals(body.height, rows.top)
+    }
+
+    @Test
+    fun `slide frames update the tile origin before frost or menus use it`() {
+        addFavorites()
+        val tile = favorites.getChildAt(0)
+        val before = favorites.placeOf(tile).x
+        body.openGrid(tile, View.FOCUS_RIGHT)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+        body.computeScroll()
+        val location = IntArray(2)
+        favorites.getLocationInWindow(location)
+        assertEquals(location[0] - favorites.scrollX, favorites.origin[0])
+        assertEquals(location[0] - favorites.scrollX + tile.left, favorites.placeOf(tile).x)
+        assertTrue(favorites.placeOf(tile).x < before)
+        body.closeGrid()
+        finishSlide()
+        assertEquals(0f, favorites.translationX)
+    }
+}

@@ -25,6 +25,8 @@ class PreferencesAppArrangements(context: Context) : AppArrangements {
         current ?: AppArrangement(
             order = preferences.getString(ORDER, null)?.let(::decode),
             hidden = decode(preferences.getString(HIDDEN, null).orEmpty()),
+            favorites = decode(preferences.getString(FAVORITES, null).orEmpty()),
+            secondFavorites = decode(preferences.getString(SECOND_FAVORITES, null).orEmpty()),
         ).also { current = it }
 
     override fun save(arrangement: AppArrangement) {
@@ -33,6 +35,10 @@ class PreferencesAppArrangements(context: Context) : AppArrangements {
         preferences.edit()
             .apply { if (order == null) remove(ORDER) else putString(ORDER, encode(order)) }
             .putString(HIDDEN, encode(arrangement.hidden))
+            .apply {
+                if (arrangement.favorites.isEmpty()) remove(FAVORITES) else putString(FAVORITES, encode(arrangement.favorites))
+                if (arrangement.secondFavorites.isEmpty()) remove(SECOND_FAVORITES) else putString(SECOND_FAVORITES, encode(arrangement.secondFavorites))
+            }
             .apply()
         listeners.toList().forEach { it() }
     }
@@ -60,5 +66,7 @@ class PreferencesAppArrangements(context: Context) : AppArrangements {
         const val FILE = "arrangement"
         const val ORDER = "order"
         const val HIDDEN = "hidden"
+        const val FAVORITES = "favorites"
+        const val SECOND_FAVORITES = "secondFavorites"
     }
 }

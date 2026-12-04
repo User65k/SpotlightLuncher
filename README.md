@@ -5,8 +5,7 @@
 <p align="center"><b>A lightweight and customizable Android TV launcher with an optional content feed.</b></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/APK-~310_KB-blue" alt="APK ~310 KB">
-  <a href="https://f-droid.org/packages/com.luncher.launcher/"><img src="https://img.shields.io/f-droid/v/com.luncher.launcher?logo=fdroid" alt="F-Droid version"></a>
+  <img src="https://img.shields.io/badge/APK-~370_KB-blue" alt="APK ~370 KB">
   <a href="https://github.com/CVasilakis/luncher/releases/latest"><img src="https://img.shields.io/github/v/release/CVasilakis/luncher?logo=github" alt="GitHub release"></a>
   <img src="https://img.shields.io/badge/Android_TV-5.1%2B-3DDC84?logo=android&logoColor=white" alt="Android TV 5.1+">
 </p>
@@ -21,11 +20,11 @@
 
 | | |
 |---|---|
-| ![The home screen](docs/images/screenshots/home.png) | ![The Featured slideshow](docs/images/screenshots/featured.png) |
-| Your apps over a custom wallpaper | Featured picks from Watch Next and app channels |
+| ![The home screen](docs/images/screenshots/home.png) | ![The Featured slideshow](docs/images/screenshots/apps.png) |
+| Featured picks from Watch Next and app channels | Your apps over a custom wallpaper |
 | ![Watch Next](docs/images/screenshots/watch-next.png) | ![App channels](docs/images/screenshots/channels.png) |
 | Continue watching with playback progress | Channel recommendations with details for the focused item |
-| ![A content card's menu](docs/images/screenshots/content-menu.png) | ![An app's menu](docs/images/screenshots/app-menu.png) |
+| ![A content card's menu](docs/images/screenshots/content-menu.png) | ![An app's menu](docs/images/screenshots/home-menu.png) |
 | Hold OK to remove a recommendation from Luncher's list | Hold OK on an app for more options |
 | ![The settings](docs/images/screenshots/settings.png) | ![The background editor](docs/images/screenshots/background.png) |
 | Settings and optional TV content | Pick a wallpaper, and dim or blur it |
@@ -47,9 +46,10 @@ wallpaper shown in them are not covered by Luncher's MIT license.
 
 **This Fork**
 
+- [x] Keep favorites in two independently ordered lines, with the full app grid one arrow away
 - [x] Optional Watch Next with source-app and content-type filters (Android 8.0+)
 - [x] App content channels with individual channel toggles and custom ordering (Android 8.0+)
-- [x] A Featured slideshow of Watch Next new releases and app channel picks, with app branding and details, above the app grid
+- [x] A Featured slideshow of Watch Next new releases and app channel picks, with app branding and details, above the favorites
 
 **On the way**
 
@@ -71,9 +71,24 @@ Have an idea? Suggest it in the [issues](https://github.com/CVasilakis/luncher/i
 - **No frameworks or dependencies:** just plain Kotlin.
 - **No APP Specific Features:** no special support for any app, just a generic android APIs.
 
+## Favorites and apps
+
+The home screen shows your favorites instead of the full app grid. With no favorites, **Apps**
+opens the grid. Hold **OK** on an app in the grid and choose **Add to favorites** to add a shortcut;
+the app stays in the grid.
+
+Hold **OK** on a favorite to **Move** it or **Remove from favorites**. While moving, **Left/Right**
+reorders the line and **Up/Down** moves the app between the two lines. **OK** or **Back** saves the
+arrangement. An empty second line is hidden except while moving. Long lines scroll horizontally.
+
+At the leftmost favorite of either line, press **Left** to slide in the grid; **Right** at the
+rightmost favorite also opens it. **Back** returns to the favorite you left, and **Home** returns
+to the favorites page. Favorites and the grid keep separate orders. Removing a favorite does not
+hide or uninstall its app.
+
 ## Watch Next and app channels
 
-The existing app grid stays in place. In **Settings → TV content**, allow access to TV listings,
+Optional TV content stays on the favorites page. In **Settings → TV content**, allow access to TV listings,
 then enable Watch Next, app channels, or both. Open **Watch Next apps** to choose among apps
 that publish Watch Next content, or **Channels** to turn individual published channels on or off.
 In Channels, press **Right** on a channel, then **Up/Down** to reorder it; **Left**, **OK** or
@@ -95,7 +110,7 @@ Watch Next copy. Removed items are also excluded from Featured. Removing a Conti
 card does not make its show return as a channel recommendation in Featured while it remains in
 enabled Watch Next content.
 
-The Featured slideshow above the app grid shows Watch Next new releases while its **New**
+The Featured slideshow above the favorites shows Watch Next new releases while its **New**
 filter is enabled, plus up to four picks from each enabled app channel. Channel picks exclude
 content already in Watch Next; for a show, no other episode is featured while one is in Watch
 Next. Channel picks also work with Watch Next off. Picks alternate between publishing apps:
@@ -104,7 +119,7 @@ and available details. Press **Up** from the first app row
 to focus it, **Left/Right** to browse, and **OK** to open the shown content. **Down** returns to
 the app you left; **Up** reaches settings. It advances every 10 seconds when not focused, without
 taking focus from your apps. Artwork starts at the screen's top behind the clock and settings,
-fading into your wallpaper at the left and underneath the app grid, fully transparent before
+fading into your wallpaper at the left and underneath the favorites, fully transparent before
 the TV's bottom margin.
 The focus outline surrounds only the source branding and title, not the description. Nothing is
 shown or reserved while the first poster and branding load in the background. The slideshow
@@ -141,8 +156,6 @@ non-searchable listings, and cannot add a missing TV provider.
 You can download Luncher from any of the sources below. Its builds are [reproducible](https://f-droid.org/en/docs/Reproducible_Builds/) and signed with my key, so all three sources offer the exact same app, and you can switch between them for updates without reinstalling.
 
 <p align="center">
-  <a href="https://f-droid.org/packages/com.luncher.launcher/"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="80"></a>
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/CVasilakis/luncher"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="80"></a>
   <a href="https://github.com/CVasilakis/luncher/releases/latest"><img src="https://raw.githubusercontent.com/Kunzisoft/Github-badge/main/get-it-on-github.png" alt="Get it on GitHub" height="80"></a>
 </p>
 
@@ -212,13 +225,11 @@ If Launcher Manager doesn't support your Fire OS version, there's currently an e
 
 </details>
 
-## The story behind Luncher
+## The story behind this Fork
 
-Having recently acquired a second-hand 3rd gen Fire TV Stick, I was immediately impressed by it. This little device runs Android, can be powered from a typical USB port and has hardware acceleration for the H.265/H.264 video formats ([specs](https://developer.amazon.com/docs/device-specs/device-specifications-comparison-table.html)). So many possibilities, but what a bad home screen! I get why the default home screen is like that (ads everywhere, lagging, too many clicks to reach what you want). After all, every company wants to promote its products, and that's fair. But I wanted something more minimal and faster, so I started digging into the open source community for Android TV launcher alternatives.
-
-I was surprised by the limited availability of open source options. Few launchers were still maintained, and most of the ones on GitHub don't make their source code available (they provide just the APK for download). Also, while many of them looked fancy, they were quite buggy, or kept features behind a paywall. A well-maintained list of the available Android TV launchers can be found [here](https://gist.github.com/denilsonsa/80cbb3a14b3bf63de75e6bf81c89ee05).
-
-At that point I had two options: fork one of the existing open source launchers and try to improve it, or build a new one from the ground up. Forking would have meant substantial changes, with no guarantee that the result would end up close to what I wanted. So I went for the second option, wondering how difficult it could be. With a good knowledge of software architecture principles, a background in software engineering and, of course, some help from AI agents, it turned out to be quite easy, and I learned a lot along the way. So here we are. Most of the development time goes into designing and improving the project's software architecture, to make sure each feature is implemented in a simple and lightweight manner, and into automating the tests it needs. The project is currently a hobby that I plan to maintain for the long term. Enjoy!
+I ran [Clean Your Tv](https://cleanyour.tv/) on my Sonny TV and liked that the Ads where gone, but the included homescreen felt very basic.
+I liked that the google homescreen had the content of my apps on it, so I wanted to bring it back.
+Luncher felt like a good base to start from, since its code is clean, has tests and offers a lot of customization options.
 
 ## For developers
 
@@ -226,16 +237,4 @@ For how to build Luncher, how the code is organized and how it's tested, see [`d
 
 ## License
 
-Luncher is under the MIT License ([`LICENSE`](LICENSE)), except its icon and banner, the store listing's images, this page's banner and the archived launch screen's graphics, which are derived from Android Open Source Project artwork and are under the Apache License 2.0 ([`app/README.md`](app/README.md#license)). Space wallpaper credit: NASA, ESA, CSA, STScI.
-
-## Star History
-
-If Luncher gave your TV a second life, or you simply like it, consider leaving a star.
-
-<a href="https://www.star-history.com/?repos=cvasilakis%2Fluncher&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=cvasilakis/luncher&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=cvasilakis/luncher&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=cvasilakis/luncher&type=date&legend=top-left" />
- </picture>
-</a>
+Luncher is under the MIT License ([`LICENSE`](LICENSE)), except its icon and banner, the store listing's images, this page's banner and the archived launch screen's graphics, which are derived from Android Open Source Project artwork and are under the Apache License 2.0 ([`app/README.md`](app/README.md#license)). Wallpaper credit: [Guang Cao/Getty Images](https://bingwallpaper.anerg.com/detail/us/AbrahamCanada).

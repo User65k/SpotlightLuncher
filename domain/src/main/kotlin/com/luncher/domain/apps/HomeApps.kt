@@ -17,6 +17,8 @@ import java.util.Locale
  *   are dropped.
  * - Entries of packages that aren't installed are kept, so an app that comes back (reinstalled, on
  *   storage that was unplugged) keeps its place, stays hidden, and keeps its name.
+ * - Favorites match identities independently of the grid order and hidden list, keeping each
+ *   line's order. Only shown apps appear in them; hidden and absent entries stay saved.
  */
 fun homeApps(
     installed: List<InstalledApp>,
@@ -57,7 +59,12 @@ private fun matched(arrangement: AppArrangement, installed: Set<LaunchableApp>):
     val hidden = arrangement.hidden.mapNotNull(match::match).distinct()
     val hiddenIds = hidden.toSet()
     val order = arrangement.order?.mapNotNull(match::match)?.distinct()?.filter { it !in hiddenIds }
-    return AppArrangement(order, hidden)
+    if (arrangement.favorites.isEmpty() && arrangement.secondFavorites.isEmpty()) return AppArrangement(order, hidden)
+    val favoriteMatch = StoredMatch(arrangement.favorites + arrangement.secondFavorites, installed)
+    val favorites = arrangement.favorites.mapNotNull(favoriteMatch::match).distinct()
+    val favoriteIds = favorites.toSet()
+    val secondFavorites = arrangement.secondFavorites.mapNotNull(favoriteMatch::match).distinct().filter { it !in favoriteIds }
+    return AppArrangement(order, hidden, favorites, secondFavorites)
 }
 
 /** [customizations] with their apps matched to the [installed] apps ([StoredMatch]). */

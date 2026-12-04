@@ -11,6 +11,8 @@ import com.luncher.domain.appearance.Appearance
 import com.luncher.domain.appearance.FakeAppearanceSettings
 import com.luncher.domain.appearance.VerticalAlignment
 import com.luncher.domain.layout.TileLayouts
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentAccess
@@ -83,6 +85,11 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
                 description = if (it.id == 20L) null else "A channel item's description with enough detail to use the full width and wrap onto a second line when the TV has less room. ".repeat(4)) })))
         application.graph = object : TestHomeGraph(application) {
             override val installedApps = FakeInstalledApps((1..15).map { app("app%02d".format(it)) } + app("movies"))
+            override val appArrangements = FakeAppArrangements(AppArrangement(
+                order = null, hidden = emptyList(),
+                favorites = (1..5).map { app("app%02d".format(it)).launchable },
+                secondFavorites = (6..10).map { app("app%02d".format(it)).launchable },
+            ))
             override val contentSettings = settings
             override val appearanceSettings = appearance
             override val jobs = this@HomeContentLayoutTest.jobs
@@ -101,7 +108,7 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
             // Apply the scrolling frame Robolectric doesn't draw after advancing its clock.
             findViewById<HomeBody>(R.id.home_body).computeScroll()
-            findViewById<AppTilesView>(R.id.home_apps).computeScroll()
+            findViewById<AppTilesView>(R.id.home_favorites).computeScroll()
             shadowOf(Looper.getMainLooper()).idle()
             jobs.runAll()
         }
@@ -115,7 +122,7 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
 
     @Test
     fun `adding rows preserves the grid's viewport, every tile place and every vertical alignment`() {
-        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get().also { it.openGridForTest() }
         val grid = activity.findViewById<AppTilesView>(R.id.home_apps)
         for (alignment in VerticalAlignment.entries) {
             settings.save(ContentPreferences())
@@ -138,7 +145,7 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
     fun `content artwork follows changes to the app grid's tile size and spacing`() {
         settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
         val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
-        val grid = activity.findViewById<AppTilesView>(R.id.home_apps)
+        val grid = activity.findViewById<AppTilesView>(R.id.home_favorites)
         for ((width, gap) in listOf(154 to 24, 120 to 20, 180 to 32)) {
             appearance.write(Appearance(topLeftTiles.copy(tileWidthDp = width, gapDp = gap)))
             activity.settle()
@@ -186,7 +193,7 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
                 val image = card.findViewById<ImageView>(R.id.home_content_artwork)
                 assertTrue("published artwork proportions survive pixel rounding",
                     kotlin.math.abs(image.width - image.height * card.program.posterAspectRatio!!) <= 2f)
-                val tile = activity.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0)
+                val tile = activity.findViewById<AppTilesView>(R.id.home_favorites).getChildAt(0)
                 assertTrue(image.height <= tile.height)
                 assertTrue(image.width <= tile.width)
                 val title = card.findViewById<TextView>(R.id.home_content_title)
@@ -214,7 +221,7 @@ class HomeContentLayoutTest(private val screen: TvScreen) {
                 }
             }
         }
-        activity.findViewById<AppTilesView>(R.id.home_apps).getChildAt(0).requestFocus()
+        activity.findViewById<AppTilesView>(R.id.home_favorites).getChildAt(0).requestFocus()
         activity.settle()
         assertEquals(0, body.scrollY)
         for (row in activity.rows()) {

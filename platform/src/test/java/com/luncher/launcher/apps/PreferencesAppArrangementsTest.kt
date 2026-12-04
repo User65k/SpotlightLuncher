@@ -102,6 +102,52 @@ class PreferencesAppArrangementsTest {
     }
 
     @Test
+    fun `reads both favorite lines in their independently stored orders`() {
+        preferences.edit().putString("order", storedOrder).putString("hidden", storedHidden)
+            .putString("favorites", "$storedHidden\n$storedOrder")
+            .putString("secondFavorites", "com.example.movies/com.example.movies.MainActivity\ncom.example.news/.NewsActivity").commit()
+        assertEquals(
+            AppArrangement(listOf(news, movies), listOf(music), listOf(music, news, movies), listOf(movies, news)),
+            PreferencesAppArrangements(context).read(),
+        )
+    }
+
+    @Test
+    fun `saves favorites in separate ordered keys and reads them after a process restart`() {
+        val saved = AppArrangement(null, emptyList(), listOf(news, movies), listOf(music))
+        PreferencesAppArrangements(context).save(saved)
+        assertEquals(storedOrder, preferences.getString("favorites", null))
+        assertEquals(storedHidden, preferences.getString("secondFavorites", null))
+        assertEquals(saved, PreferencesAppArrangements(context).read())
+    }
+
+    @Test
+    fun `skips malformed lines in either favorites key without changing other lists`() {
+        preferences.edit().putString("favorites", "$storedOrder\nno-slash\n/x\ny/")
+            .putString("secondFavorites", "\n$storedHidden\nno-slash").commit()
+        assertEquals(AppArrangement(null, emptyList(), listOf(news, movies), listOf(music)), PreferencesAppArrangements(context).read())
+    }
+
+    @Test
+    fun `saving empty favorites clears previously stored membership in both lines`() {
+        val arrangements = PreferencesAppArrangements(context)
+        arrangements.save(AppArrangement(null, emptyList(), listOf(news), listOf(movies)))
+        arrangements.save(AppArrangement.NONE)
+        assertEquals(AppArrangement.NONE, PreferencesAppArrangements(context).read())
+        assertEquals(mapOf("hidden" to ""), preferences.all)
+    }
+
+    @Test
+    fun `favorites-only saves notify listeners with both new lists immediately`() {
+        val arrangements = PreferencesAppArrangements(context)
+        val heard = mutableListOf<AppArrangement>()
+        arrangements.addListener { heard += arrangements.read() }
+        val saved = AppArrangement(null, emptyList(), listOf(news), listOf(movies))
+        arrangements.save(saved)
+        assertEquals(listOf(saved), heard)
+    }
+
+    @Test
     fun `tells its listeners of every save, until they're removed`() {
         val arrangements = PreferencesAppArrangements(context)
         val heard = mutableListOf<AppArrangement>()

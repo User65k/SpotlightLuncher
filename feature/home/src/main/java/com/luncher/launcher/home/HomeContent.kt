@@ -58,6 +58,14 @@ internal class HomeContent(
     private val settingsChanged: () -> Unit = { refresh() }
     private val contentChanged: () -> Unit = { refresh() }
 
+    init {
+        body.pageChanged = {
+            featured.layout()
+            clearArtwork()
+            scheduleArtwork()
+        }
+    }
+
     fun start() {
         if (started) return
         started = true
@@ -210,7 +218,7 @@ internal class HomeContent(
         for (i in placeholders.indices) placeholders[i].needed = false
         for (rowIndex in views.indices) {
             val row = views[rowIndex]
-            val visible = row.isShown && row.width > 0 && row.getGlobalVisibleRect(rowBounds)
+            val visible = !body.gridOpen && row.isShown && row.width > 0 && row.getGlobalVisibleRect(rowBounds)
             val cards = row.cards
             for (cardIndex in cards.indices) {
                 val card = cards[cardIndex]

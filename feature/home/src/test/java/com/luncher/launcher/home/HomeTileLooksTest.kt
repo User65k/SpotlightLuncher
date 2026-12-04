@@ -93,7 +93,7 @@ class HomeTileLooksTest {
             override val preparedTiles = this@HomeTileLooksTest.tiles
             override val storedWallpaper = FakeStoredWallpaper(wallpaper?.let { wallpaperDrawing(sky, 1920, 1080)!! to withFrost(it) })
         }
-        return Robolectric.buildActivity(HomeActivity::class.java).setup().get().also { idle() }
+        return Robolectric.buildActivity(HomeActivity::class.java).setup().get().also { it.openGridForTest(); idle() }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))

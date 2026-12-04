@@ -39,6 +39,7 @@ import com.luncher.launcher.testing.assertApart
 import com.luncher.launcher.testing.assertDialogFits
 import com.luncher.launcher.testing.assertInside
 import com.luncher.launcher.testing.assertWhole
+import com.luncher.launcher.testing.assertZoomShown
 import com.luncher.launcher.testing.bounds
 import java.text.SimpleDateFormat
 import java.time.Duration
@@ -115,7 +116,9 @@ class HomeLayoutTest(private val screen: TvScreen) {
         }
     }
 
-    private fun start() = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+    private fun start(gridOpen: Boolean = true) = Robolectric.buildActivity(HomeActivity::class.java).setup().get().also {
+        if (gridOpen) it.openGridForTest()
+    }
 
     /**
      * The day of 2026 whose date is longest in the screen's language, formatted as [ClockView]
@@ -188,6 +191,37 @@ class HomeLayoutTest(private val screen: TvScreen) {
         assertWhole(screen, time)
         assertWhole(screen, date)
         activity.checkTiles()
+    }
+
+    @Test
+    fun `both favorites lines and the empty Apps entry fit the home viewport`() {
+        val graph = (RuntimeEnvironment.getApplication() as HomeTestApplication).graph
+        val first = shown.take(2).map { app(it).launchable }
+        val second = shown.drop(2).take(2).map { app(it).launchable }
+        graph.appArrangements.save(graph.appArrangements.read().copy(favorites = first, secondFavorites = second))
+        val activity = start(gridOpen = false)
+        val favorites = activity.findViewById<AppTilesView>(R.id.home_favorites)
+        val body = activity.findViewById<HomeBody>(R.id.home_body)
+        val tiles = (0 until favorites.childCount).map { favorites.getChildAt(it) as AppTileView }
+        assertEquals(2 to 2, favorites.favoriteRows)
+        assertEquals(first + second, tiles.map { it.app.launchable })
+        assertTrue(!body.gridOpen)
+        assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.home_apps).visibility)
+        val bar = bounds(activity.findViewById(R.id.home_top_bar))
+        for (tile in tiles) {
+            assertInside(screen, activity.safeArea(), "favorite", bounds(tile))
+            assertZoomShown(screen, "favorite", tile, HELD_ZOOM)
+            assertApart(screen, "favorite and top bar", bar, bounds(tile, HELD_ZOOM))
+            assertEquals(activity.homeTileSize(appearance.read().tileGeometry), TileSize(tile.width, tile.height))
+        }
+        for (a in tiles) for (b in tiles - a) assertApart(screen, "favorite tiles", bounds(a, HELD_ZOOM), bounds(b))
+        graph.appArrangements.save(graph.appArrangements.read().copy(favorites = emptyList(), secondFavorites = emptyList()))
+        shadowOf(Looper.getMainLooper()).idle()
+        val apps = activity.findViewById<TextView>(R.id.home_apps_entry)
+        assertEquals(View.VISIBLE, apps.visibility)
+        assertInside(screen, activity.safeArea(), "Apps entry", bounds(apps))
+        assertApart(screen, "Apps entry and top bar", bar, bounds(apps))
+        assertWhole(screen, apps)
     }
 
     // What a tile's picture is prepared at, by the home screen and by the tile banner picker,
@@ -306,14 +340,14 @@ class HomeLayoutTest(private val screen: TvScreen) {
         `a tile's menu fits`()
     }
 
-    // More entries than the menu has today (later actions): taller than some screens' room, so
-    // beside the tile or scrolling.
+    // Still more entries than today's six: taller than some screens' room, so beside the tile or scrolling.
     @Test
-    fun `a tile's menu of six entries fits`() {
+    fun `a tile's menu of eight entries fits`() {
         val activity = start()
-        val six = listOf(AppAction.Move, AppAction.Hide, AppAction.Rename, AppAction.Info, AppAction.Move, AppAction.Hide).map { AppMenuEntry(it) }
+        val eight = listOf(AppAction.Move, AppAction.Hide, AppAction.AddFavorite, AppAction.RemoveFavorite,
+            AppAction.Rename, AppAction.TileBanner, AppAction.Info, AppAction.Move).map { AppMenuEntry(it) }
 
-        for (tile in activity.menuTiles()) activity.checkMenu(tile, six)
+        for (tile in activity.menuTiles()) activity.checkMenu(tile, eight)
     }
 
     // A wallpaper drawn again, for either reason: its window's message whole, inside the screen.

@@ -24,13 +24,13 @@ domain/src/
 │   │   ├── HomeApp.kt           model: an app as the user set it up, the installed app with its AppCustomization; its name, the user's or the label
 │   │   ├── InstalledApps.kt     port: the TV apps installed on the device, and when apps change
 │   │   ├── AppImages.kt         port: an app's own image drawn at a size, in the UI's image type
-│   │   ├── AppArrangement.kt    model: the user's order of the shown apps, and the hidden apps, as stored
+│   │   ├── AppArrangement.kt    model: the grid order, hidden apps, and two independently ordered favorites lines, as stored
 │   │   ├── AppArrangements.kt   port: where the arrangement is kept, and when it changes
 │   │   ├── HomeApps.kt          rule: which apps the home screen shows, in which order, and which are hidden, each with what the user set for it, matched to the installed apps (StoredMatch); the orders by name (NameOrder)
 │   │   ├── ArrangedApps.kt      model and rules: the shown and hidden apps (HomeApps); hiding or showing one, and what to store; what to store of what the user set for the apps with one renamed (renamed), its tile's picture chosen (withImage), or pictures deleted (withoutPictures); all of them by the device's label, for Hide apps; what the tiles showing a picture are drawn from, at a tile's size (tileDrawings)
 │   │   ├── PreparedTiles.kt     port and models: each tile's picture prepared ahead from its copy and kept, for what it was drawn from (TileDrawing: the picture, its framing, the focus, the tile's size), read on the main thread (PreparedTile: the image, whether it's see-through, the picture's shape at half scale, ShapeMasks)
 │   │   ├── PreparedTileImages.kt helper: the tiles' pictures prepared for what they're drawn from (the copy first, then the tile, one job each; given up for the process where one can't be; one found damaged prepared again once), and read; a tile saved in the picker prepared the same way (Saving); what no tile names deleted; one per process, which the home screen and the picker watch; whether it prepares and why
-│   │   ├── AppAction.kt         model and rule: what the user can do to an app from its tile's menu (move, hide, rename, a picture for its tile, its info), one type each, and which the menu lists, each available or not (AppMenuEntry)
+│   │   ├── AppAction.kt         model and rule: what the user can do to an app from its tile's menu (move, hide, add or remove a favorite, rename, a picture for its tile, its info), one type each, and which the menu lists, each available or not (AppMenuEntry)
 │   │   ├── MenuHold.kt          rule: how long OK is held before what a long press opens (a tile's menu, a picture's menu): Luncher's own 350 ms (menuHold), or Android's long press where the user lengthened it
 │   │   ├── AppNames.kt          rule: the name an app the user renamed keeps (appName), or its own label again; how long it may be (MAX_APP_NAME)
 │   │   ├── AppInfoScreen.kt     port: whether the device has the page about an app in its settings, which App info opens
@@ -85,7 +85,8 @@ domain/src/
 │   │   ├── SettingsEntry.kt     model: the kinds of entry the settings panel lists, one type each
 │   │   └── SettingsMenu.kt      rule: which entries the panel lists, in order
 │   ├── arrange/
-│   │   └── MoveSession.kt       rule: the user moving one shown app among the others
+│   │   ├── MoveSession.kt       rule: the user moving one shown app among the others
+│   │   └── FavoriteMoveSession.kt rule: moving one shown favorite within or between two independently ordered lines
 │   └── layout/
 │       ├── TileLayout.kt        how an arrangement of tiles reports sizes and positions
 │       ├── TileMoves.kt         how it says where a tile the user moves goes, and which row and place across a tile is at
@@ -94,6 +95,7 @@ domain/src/
 │       ├── TileSize.kt          model: a tile's size in px, as TileLayouts lays it out (tileSize)
 │       ├── TilePlace.kt         model: where the home screen shows a tile, which it tells the tile banner picker; rule: the screen's middle without one (on)
 │       ├── TileGrid.kt          rule: the grid (rows of tiles as wide as a width; the short row first or last, at the left, centered or at the right; at the top, centered or at the bottom of a height; room below each row for the tiles' names), and moves in it
+│       ├── TileFavorites.kt     rule: two horizontal favorites lines, never wrapping; empty rows compacted normally, both reserved during editing
 │       ├── TileFocus.kt         rule: where each arrow takes the focus among the tiles: along the row, the nearest tile up or down, and back the way it came
 │       ├── TileLayouts.kt       rule: the layouts for a TileGeometry, in pixels at a density; picks the arrangement and placement
 │       ├── TileMenuPlacement.kt rule: where a tile's menu goes, above, below or beside the tile, inside the screen's room, clear of the tile; how tall it may be, scrolling where it fits whole nowhere
@@ -120,6 +122,49 @@ domain/src/
 
 Packages are by topic (`appearance/`, `apps/`, `arrange/`, `clock/`, `jobs/`, `layout/`,
 `pictures/`, `settings/`, `wallpaper/`, `content/`), each holding the models, rules and ports of that topic.
+
+## Favorites lines
+
+`AppArrangement.favorites` and `secondFavorites` are flat lists of app identities, empty by
+default, independent of `order` and `hidden`. `homeApps` matches the two favorites lists together,
+separately from the grid and hidden list, using the same activity-rename rules. The first
+occurrence wins across the lines, including saved entries of absent apps. `ArrangedApps.favorites`
+and `secondFavorites` expose only shown apps, with the same customization and identity as the grid;
+hidden and unavailable favorites stay saved and return to their line when available again.
+
+`favorite(app)` appends a shown app to the first saved line unless either line already names it.
+`unfavorite(app)` removes it from both. `withFavorites(first, second)` replaces the shown favorites,
+rejects inputs that are not shown, and keeps the first duplicate across both inputs. Saved hidden
+and absent favorites stay in their original line after the nearest retained predecessor, or
+first. These helpers return `AppArrangement` to save; they do not mutate `ArrangedApps` or fix an
+automatic grid order. Hiding, showing and grid moves preserve both saved favorites lines.
+
+`appActions` takes `inFavorites = false` by default. The grid adds an Add/Remove favorite toggle
+after Hide. A favorites menu lists Move, Remove favorite, Rename, Tile banner and Info, never Hide;
+Move is available even with a single favorite, which can move between lines.
+
+`FavoriteMoveSession(arranged, app)` copies the two shown favorites lines once. `first` and
+`second` are live read-only lists, `heldRow` is logical line 0 or 1, and `heldIndex` is local to
+that line. Left/Right swap neighbors without wrapping; Down from the first line or Up from the
+second removes the held app and inserts it at the same index, clamped to the other line's length,
+including zero. Other vertical moves and horizontal edges return false. A successful move sets
+`moved`, even if later moves return to the initial order. Both lists have capacity for all shown
+favorites, so arrows need no new lists or backing arrays. `arrangement()` returns an independent
+saved snapshot through `withFavorites`, retaining unavailable entries and leaving the grid alone.
+
+`TileLayouts.favorites(firstCount, secondCount, width, height, editing = false)` shares the grid's
+`tileSize(width)`, gap and name room, but puts favorites at the top left independently of grid
+alignment. Each line scrolls horizontally instead of wrapping; flattened indices list the first
+line then the second. `slot` remains in half-columns, like `TileMoves`; `row` always reports logical
+line 0 or 1. Empty lines take no height normally, so a lone second line is visually promoted.
+Editing reserves both row heights, including insertion targets, but adds no placeholder indices.
+`indexToward` and `atEdge` refer only to existing tiles, even during editing; an empty row accepts
+an app through `FavoriteMoveSession`, not a focus move. Vertical navigation clamps to the last
+existing tile, whereas a held app may be inserted after that tile.
+
+`FavoritesTest`, `FavoriteMoveSessionTest`, `TileFavoritesTest` and `AppActionTest` cover membership,
+independent orders, hidden/uninstalled restoration, activity reconciliation, movement, geometry
+and menus. Persistence is tested in `:platform`.
 
 ## Published TV content
 
@@ -202,7 +247,7 @@ other domain tests. The Android adapters and URI security rules belong to
 - Models are immutable (`data class` with `val`s).
 - Rules are plain functions or classes that take models and return models. They have no side effects,
   so they're testable without fakes. The exceptions are the rules that follow the user's key
-  presses, `MoveSession` and `TileFocus`: they keep state (the held app, the last move) and
+  presses, `MoveSession`, `FavoriteMoveSession` and `TileFocus`: they keep state (the held app, the last move) and
   change it in place, so a key press allocates nothing
   ([`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#rules), rule 5). It's still pure Kotlin, tested the
   same way.

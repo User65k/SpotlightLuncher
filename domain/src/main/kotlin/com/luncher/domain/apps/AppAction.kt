@@ -13,6 +13,12 @@ sealed interface AppAction {
     /** Hides the app from the home screen; the settings' Hide apps list shows it again. */
     data object Hide : AppAction
 
+    /** Adds the app to the first favorites line, leaving the grid unchanged. */
+    data object AddFavorite : AppAction
+
+    /** Removes the app from its favorites line, leaving it shown in the grid. */
+    data object RemoveFavorite : AppAction
+
     /** Gives the app a name of the user's own, or its own label back ([appName], [ArrangedApps.renamed]). */
     data object Rename : AppAction
 
@@ -31,16 +37,20 @@ sealed interface AppAction {
 data class AppMenuEntry(val action: AppAction, val available: Boolean = true)
 
 /**
- * The entries the menu of [app], one of [arranged]'s shown apps, lists, in its order: Move, Hide,
- * Rename, Tile banner, App info. Move only where it changes something: with no other app shown, there's nowhere to move
- * it, so it isn't listed. App info is listed always, available where the device has the app's
- * page in its settings ([hasAppInfo], [AppInfoScreen.exists]).
+ * The menu of a shown [app]: Move, Hide, Add or Remove favorite, Rename, Tile banner, App info.
+ * In the grid Move needs another shown app. For a favorites tile ([inFavorites]) Move is always
+ * offered, as even one tile can change lines; Remove favorite replaces Hide and the toggle.
+ * App info is always listed, available only where [hasAppInfo] ([AppInfoScreen.exists]).
  */
-fun appActions(arranged: ArrangedApps, app: HomeApp, hasAppInfo: Boolean): List<AppMenuEntry> {
+fun appActions(arranged: ArrangedApps, app: HomeApp, hasAppInfo: Boolean, inFavorites: Boolean = false): List<AppMenuEntry> {
     require(app in arranged.shown) { "not shown: ${app.launchable}" }
     return listOfNotNull(
-        AppMenuEntry(AppAction.Move).takeIf { arranged.shown.size > 1 },
-        AppMenuEntry(AppAction.Hide),
+        AppMenuEntry(AppAction.Move).takeIf { inFavorites || arranged.shown.size > 1 },
+        AppMenuEntry(AppAction.Hide).takeUnless { inFavorites },
+        AppMenuEntry(
+            if (inFavorites || app in arranged.favorites || app in arranged.secondFavorites) AppAction.RemoveFavorite
+            else AppAction.AddFavorite,
+        ),
         AppMenuEntry(AppAction.Rename),
         AppMenuEntry(AppAction.TileBanner),
         AppMenuEntry(AppAction.Info, available = hasAppInfo),

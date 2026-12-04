@@ -36,6 +36,7 @@ import com.luncher.domain.appearance.FakeAppearanceSettings
 import com.luncher.domain.appearance.HorizontalAlignment
 import com.luncher.domain.appearance.TileGeometry
 import com.luncher.domain.appearance.VerticalAlignment
+import com.luncher.domain.apps.AppArrangement
 import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeAppCustomizations
 import com.luncher.domain.apps.FakeAppImages
@@ -155,7 +156,10 @@ class HomeContentTest {
         )
         application.graph = object : AppGraph(application) {
             override val installedApps = installed
-            override val appArrangements = FakeAppArrangements()
+            override val appArrangements = FakeAppArrangements(AppArrangement.NONE.copy(
+                favorites = installed.apps.take(APP_COUNT / 2).map { it.launchable },
+                secondFavorites = installed.apps.drop(APP_COUNT / 2).map { it.launchable },
+            ))
             override val appCustomizations = FakeAppCustomizations()
             override val appearanceSettings = FakeAppearanceSettings(Appearance(TileGeometry(
                 verticalAlignment = VerticalAlignment.TOP,
@@ -212,9 +216,13 @@ class HomeContentTest {
     private fun waitForCard(rowId: String, id: Long) =
         waitUntil(card(rowId, id), allOf(hasFocus(), isCompletelyDisplayed()))
 
-    /** Walk through the actual grid, rather than assuming a TV's number of columns or setting focus. */
+    private fun favorite(label: String): Matcher<View> = allOf(
+        withContentDescription(label), isDescendantOfA(withId(HomeR.id.home_favorites)),
+    )
+
+    /** Walk through the saved favorites lines with keys, never setting focus on a tile. */
     private fun downIntoContent(scenario: ActivityScenario<HomeActivity>): String {
-        waitUntil(withContentDescription("App01"), hasFocus())
+        waitUntil(favorite("App01"), hasFocus())
         waitUntil(withId(HomeR.id.home_content_rows), hasDescendant(withTagValue(equalTo<Any>("watch_next"))))
         waitForFocus(HomeActivity::class.java)
         var departedTile: String? = null
@@ -222,31 +230,31 @@ class HomeContentTest {
         for (step in 0 until APP_COUNT) {
             if (matchesNow(card("watch_next", 1), hasFocus())) break
             scenario.onActivity { activity ->
-                val grid = activity.findViewById<ViewGroup>(HomeR.id.home_apps)
+                val favorites = activity.findViewById<ViewGroup>(HomeR.id.home_favorites)
                 val header = activity.findViewById<View>(HomeR.id.home_featured)
                 val body = activity.findViewById<View>(HomeR.id.home_body)
-                if (header.visibility == View.GONE) assertEquals(0, grid.top)
+                if (header.visibility == View.GONE) assertEquals(0, favorites.top)
                 else {
                     assertEquals(body.height, header.height)
-                    assertTrue("Only captions reserve space above the grid", grid.top > 0)
+                    assertTrue("Only captions reserve space above favorites", favorites.top > 0)
                 }
-                assertEquals(body.height, grid.bottom)
-                assertEquals(body.height - grid.top, grid.height)
-                assertTrue("Before Down ${step + 1}, focus must still be in the grid until its bottom row", grid.hasFocus())
-                val focused = checkNotNull(grid.findFocus())
+                assertEquals(body.height, favorites.bottom)
+                assertEquals(body.height - favorites.top, favorites.height)
+                assertTrue("Before Down ${step + 1}, focus must stay in favorites until the second line", favorites.hasFocus())
+                val focused = checkNotNull(favorites.findFocus())
                 departedTile = focused.contentDescription.toString()
-                departedFromBottom = focused.bottom == (0 until grid.childCount).maxOf { grid.getChildAt(it).bottom }
+                departedFromBottom = focused.bottom == (0 until favorites.childCount).maxOf { favorites.getChildAt(it).bottom }
             }
             press(KeyEvent.KEYCODE_DPAD_DOWN)
         }
         waitForCard("watch_next", 1)
-        assertTrue("Content must be reached from the grid's bottom row", departedFromBottom)
-        assertNotEquals("Down must traverse app rows before content", "App01", departedTile)
+        assertTrue("Content must be reached from the second favorites line", departedFromBottom)
+        assertNotEquals("Down must traverse both favorites lines before content", "App01", departedTile)
         return checkNotNull(departedTile)
     }
 
     @Test
-    fun dpad_traversesTheBoundedCarousels_andUpReturnsToTheDepartedGridTile() {
+    fun dpad_traversesTheBoundedCarousels_andUpReturnsToTheDepartedFavorite() {
         launchWithContent().use { scenario ->
             val departedTile = downIntoContent(scenario)
 
@@ -270,7 +278,7 @@ class HomeContentTest {
             press(KeyEvent.KEYCODE_DPAD_UP)
             waitForCard("watch_next", 3)
             press(KeyEvent.KEYCODE_DPAD_UP)
-            waitUntil(withContentDescription(departedTile), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(favorite(departedTile), allOf(hasFocus(), isCompletelyDisplayed()))
             scenario.onActivity { assertTrue(launcher.opened.isEmpty()) }
         }
     }
@@ -371,7 +379,7 @@ class HomeContentTest {
     }
 
     @Test
-    fun contentPosters_matchTheAppGridsImageSizeAndSpacing_evenAfterAnAppearanceChange() {
+    fun contentPosters_matchTheFavoriteTilesImageSizeAndSpacing_evenAfterAnAppearanceChange() {
         launchWithContent(catalog = cardDetailsCatalog()).use { scenario ->
             downIntoContent(scenario)
             for ((width, gap) in listOf(154 to 24, 120 to 20)) {
@@ -392,8 +400,8 @@ class HomeContentTest {
                     }
                 })
                 scenario.onActivity { activity ->
-                    val grid = activity.findViewById<ViewGroup>(HomeR.id.home_apps)
-                    val tile = grid.getChildAt(0)
+                    val favorites = activity.findViewById<ViewGroup>(HomeR.id.home_favorites)
+                    val tile = favorites.getChildAt(0)
                     val geometry = application.graph.appearanceSettings.read().tileGeometry
                     val expectedGap = TileLayouts(geometry, activity.resources.displayMetrics.density).gap
                     val rows = activity.findViewById<ViewGroup>(HomeR.id.home_content_rows)
@@ -404,7 +412,7 @@ class HomeContentTest {
                             val card = strip.getChildAt(index)
                             val image = card.findViewById<View>(HomeR.id.home_content_artwork)
                             if (card.tag == "$source:101") {
-                                assertTrue("Portrait height matches the grid within pixel rounding", image.height in (tile.height - 1)..tile.height)
+                                assertTrue("Portrait height matches the favorite tile within pixel rounding", image.height in (tile.height - 1)..tile.height)
                                 assertTrue(image.width < image.height)
                             } else {
                                 assertEquals(tile.width, image.width)
@@ -558,19 +566,19 @@ class HomeContentTest {
             waitUntil(withId(HomeR.id.home_featured), isCompletelyDisplayed())
             scenario.onActivity { activity ->
                 val header = activity.findViewById<View>(HomeR.id.home_featured)
-                val grid = activity.findViewById<View>(HomeR.id.home_apps)
+                val favorites = activity.findViewById<View>(HomeR.id.home_favorites)
                 val body = activity.findViewById<View>(HomeR.id.home_body)
                 assertEquals(body.height, header.height)
                 assertTrue(header.hasFocusable())
                 assertFalse(header.hasFocus())
-                assertTrue(grid.top > 0)
-                assertEquals(body.height, grid.bottom)
+                assertTrue(favorites.top > 0)
+                assertEquals(body.height, favorites.bottom)
             }
             val departedTile = downIntoContent(scenario)
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
             waitForCard("watch_next", 2)
             press(KeyEvent.KEYCODE_DPAD_UP)
-            waitUntil(withContentDescription(departedTile), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(favorite(departedTile), allOf(hasFocus(), isCompletelyDisplayed()))
             waitUntil(withId(HomeR.id.home_featured), isCompletelyDisplayed())
             scenario.onActivity { activity ->
                 assertEquals(0, activity.findViewById<View>(HomeR.id.home_body).scrollY)
@@ -579,13 +587,13 @@ class HomeContentTest {
         }
     }
 
-    /** Enter from a non-default first-row app so Down must remember the departed tile. */
+    /** Enter from a non-default first-line favorite so Down must remember the departed tile. */
     private fun upIntoFeatured(): String {
         waitUntil(withId(HomeR.id.home_featured), isCompletelyDisplayed())
-        waitUntil(withContentDescription("App01"), hasFocus())
+        waitUntil(favorite("App01"), hasFocus())
         waitForFocus(HomeActivity::class.java)
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        waitUntil(withContentDescription("App02"), hasFocus())
+        waitUntil(favorite("App02"), hasFocus())
         press(KeyEvent.KEYCODE_DPAD_UP)
         waitUntil(withId(HomeR.id.home_featured), allOf(hasFocus(), isCompletelyDisplayed()))
         return "App02"
@@ -623,7 +631,7 @@ class HomeContentTest {
             scenario.onActivity { assertEquals(listOf(first, next), launcher.opened) }
 
             press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitUntil(withContentDescription(departed), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(favorite(departed), allOf(hasFocus(), isCompletelyDisplayed()))
             press(KeyEvent.KEYCODE_DPAD_UP)
             waitUntil(withId(HomeR.id.home_featured), hasFocus())
             press(KeyEvent.KEYCODE_DPAD_UP)
@@ -670,31 +678,33 @@ class HomeContentTest {
         launchWithContent(featured = true).use { scenario ->
             val departed = upIntoFeatured()
             scenario.onActivity { installed.apps = installed.apps + app("app00") }
-            waitUntil(withContentDescription("App00"), isCompletelyDisplayed())
+            // The new app belongs to the offscreen grid, not either saved favorites line.
+            onView(favorite("App00")).check(doesNotExist())
             waitUntil(withId(HomeR.id.home_featured), hasFocus())
             scenario.onActivity { activity ->
                 assertEquals(APP_COUNT + 1, activity.findViewById<ViewGroup>(HomeR.id.home_apps).childCount)
+                assertEquals(APP_COUNT, activity.findViewById<ViewGroup>(HomeR.id.home_favorites).childCount)
             }
             press(KeyEvent.KEYCODE_DPAD_DOWN)
-            waitUntil(withContentDescription(departed), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(favorite(departed), allOf(hasFocus(), isCompletelyDisplayed()))
             scenario.onActivity { assertTrue(launcher.opened.isEmpty()) }
         }
     }
 
     @Test
-    fun filteringFocusedFeatured_returnsToTheDepartedGridApp_andReleasesTheCaptionSpace() {
+    fun filteringFocusedFeatured_returnsToTheDepartedFavorite_andReleasesTheCaptionSpace() {
         launchWithContent(featured = true).use { scenario ->
             val departed = upIntoFeatured()
             scenario.onActivity {
                 settings.save(settings.read().copy(watchNextTypes = WatchNextType.entries.toSet() - WatchNextType.NEW))
             }
             waitUntil(withId(HomeR.id.home_featured), withEffectiveVisibility(Visibility.GONE))
-            waitUntil(withContentDescription(departed), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitUntil(favorite(departed), allOf(hasFocus(), isCompletelyDisplayed()))
             scenario.onActivity { activity ->
                 val body = activity.findViewById<View>(HomeR.id.home_body)
-                val grid = activity.findViewById<View>(HomeR.id.home_apps)
-                assertEquals(0, grid.top)
-                assertEquals(body.height, grid.height)
+                val favorites = activity.findViewById<View>(HomeR.id.home_favorites)
+                assertEquals(0, favorites.top)
+                assertEquals(body.height, favorites.height)
                 assertEquals(0, body.scrollY)
                 assertTrue(launcher.opened.isEmpty())
             }
@@ -702,20 +712,20 @@ class HomeContentTest {
     }
 
     @Test
-    fun filteringFocusedFeatured_afterTheDepartedAppWasRemoved_returnsToARemainingGridApp() {
+    fun filteringFocusedFeatured_afterTheDepartedAppWasRemoved_returnsToARemainingFavorite() {
         launchWithContent(featured = true).use { scenario ->
             upIntoFeatured()
             scenario.onActivity { installed.apps = installed.apps.filterNot { it.launchable == app("app02").launchable } }
-            onView(withContentDescription("App02")).check(doesNotExist())
+            onView(favorite("App02")).check(doesNotExist())
             waitUntil(withId(HomeR.id.home_featured), hasFocus())
             scenario.onActivity {
                 settings.save(settings.read().copy(disabledWatchNextSources = setOf(source)))
             }
             waitUntil(withId(HomeR.id.home_featured), withEffectiveVisibility(Visibility.GONE))
-            waitUntil(withId(HomeR.id.home_apps), hasDescendant(hasFocus()))
+            waitUntil(withId(HomeR.id.home_favorites), hasDescendant(hasFocus()))
             scenario.onActivity { activity ->
-                val grid = activity.findViewById<ViewGroup>(HomeR.id.home_apps)
-                assertNotEquals("App02", checkNotNull(grid.findFocus()).contentDescription.toString())
+                val favorites = activity.findViewById<ViewGroup>(HomeR.id.home_favorites)
+                assertNotEquals("App02", checkNotNull(favorites.findFocus()).contentDescription.toString())
                 assertEquals(0, activity.findViewById<View>(HomeR.id.home_body).scrollY)
                 assertTrue(launcher.opened.isEmpty())
             }

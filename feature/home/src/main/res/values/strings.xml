@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The home screen's texts. Each translation, in values-<language>/, has every string here. -->
 <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <!-- Empty favorites tile: opens the full app grid. -->
+    <string name="home_favorites_apps">Apps</string>
+    <!-- Tile menu actions: favorites are shortcuts, independent of the full app grid. -->
+    <string name="home_menu_add_favorite">Add to favorites</string>
+    <string name="home_menu_remove_favorite">Remove from favorites</string>
     <!-- Shown in place of the tiles when the device has no TV apps. -->
     <string name="home_no_apps">No TV apps installed</string>
     <!-- Shown in place of the tiles when every app is hidden. The settings panel's title and its

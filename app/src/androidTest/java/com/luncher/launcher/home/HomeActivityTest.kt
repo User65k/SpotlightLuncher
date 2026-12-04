@@ -26,9 +26,11 @@ import androidx.test.espresso.matcher.ViewMatchers.hasFocus
 import androidx.test.espresso.matcher.ViewMatchers.hasSibling
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.Visibility
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
+import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -58,6 +60,7 @@ import com.luncher.launcher.testing.focus
 import com.luncher.launcher.testing.longPressOk
 import com.luncher.launcher.testing.matchesNow
 import com.luncher.launcher.testing.resolvedHome
+import com.luncher.launcher.testing.waitForFocus
 import com.luncher.launcher.testing.waitForHomeScreen
 import com.luncher.launcher.testing.waitUntilDestroyed
 import com.luncher.launcher.testing.waitUntilMatches
@@ -108,7 +111,14 @@ class HomeActivityTest {
                 jobs,
             ) { Handler(Looper.getMainLooper()).post(it) }
         }
-        return ActivityScenario.launch(HomeActivity::class.java)
+        return ActivityScenario.launch(HomeActivity::class.java).also {
+            // These tests cover the separate app grid, not the empty default favorites page.
+            waitUntil(withId(R.id.home_apps_entry), allOf(hasFocus(), isCompletelyDisplayed()))
+            waitForFocus(HomeActivity::class.java)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            waitUntil(withId(R.id.home_apps), allOf(hasDescendant(hasFocus()), isDisplayed()))
+            waitUntil(withId(R.id.home_favorites), withEffectiveVisibility(Visibility.INVISIBLE))
+        }
     }
 
     /**
@@ -184,12 +194,16 @@ class HomeActivityTest {
     // Only testable here: on the real home screen, Android restarts a closed home activity at once,
     // so from the outside (UI Automator) it would look as if Back had done nothing.
     @Test
-    fun backKey_doesNotCloseTheHomeScreen() {
+    fun backKey_returnsFromTheGridToFavorites_withoutClosingTheHomeScreen() {
         launchWith("movies", "music").use { scenario ->
             pressBackUnconditionally()
 
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
-            onView(withId(R.id.home_apps)).check(matches(isDisplayed()))
+            waitUntil(withId(R.id.home_apps_entry), allOf(hasFocus(), isDisplayed()))
+            waitUntil(withId(R.id.home_apps), withEffectiveVisibility(Visibility.INVISIBLE))
+            pressBackUnconditionally()
+            waitUntil(withId(R.id.home_apps_entry), hasFocus())
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
         }
     }
 
@@ -464,6 +478,7 @@ class HomeActivityTest {
 
             waitUntil(withId(R.id.home_settings), isDisplayed())
             assertEquals(listOf("Movies", "Games", "Music"), scenario.labels())
+            waitUntilTile("Games", hasFocus())   // this Back ends moving, not the grid page
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
         }
     }
@@ -490,6 +505,8 @@ class HomeActivityTest {
         waitUntilMenuEntryFocused(R.string.home_menu_move)
         pressInMenu(KeyEvent.KEYCODE_DPAD_DOWN)
         waitUntilMenuEntryFocused(R.string.home_menu_hide)
+        pressInMenu(KeyEvent.KEYCODE_DPAD_DOWN)
+        waitUntilMenuEntryFocused(R.string.home_menu_add_favorite)
         pressInMenu(KeyEvent.KEYCODE_DPAD_DOWN)
         waitUntilMenuEntryFocused(R.string.home_menu_rename)
         pressInMenu(KeyEvent.KEYCODE_DPAD_CENTER)

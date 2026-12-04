@@ -16,6 +16,7 @@ import com.luncher.launcher.home.R
 import com.luncher.launcher.testing.RetryWhenCovered
 import com.luncher.launcher.testing.focus
 import com.luncher.launcher.testing.longPressOk
+import com.luncher.launcher.testing.openAppsGrid
 import com.luncher.launcher.testing.resolvedActivity
 import com.luncher.launcher.testing.sayingWhetherItCrashed
 import com.luncher.launcher.testing.waitForDialogFocus
@@ -68,9 +69,8 @@ class AppInfoTest {
     fun appInfo_opensTheAppsPageInTheDeviceSettings_andBackReturnsToTheHomeScreen() {
         val startedAt = System.currentTimeMillis()
         application.startActivity(Intent(application, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        // A focused tile: laid out, so a long press reaches it (HomeKeyTest's homeKey_closesTheTilesMenu).
-        device.waitUntil(Until.hasObject(By.pkg(LUNCHER).res(LUNCHER, "home_apps").hasDescendant(By.focused(true))), TIMEOUT_MS) { "No tile has the focus" }
-        waitForFocus(HomeActivity::class.java)
+        // Apps is the default entry, not a tile that can open an app's menu.
+        device.openAppsGrid()
         val label = checkNotNull(device.findObject(By.pkg(LUNCHER).focused(true)).contentDescription) { "the focused tile has no name" }
         val app = packageOf(label)
         val home = focus()
@@ -78,8 +78,8 @@ class AppInfoTest {
         longPressOk()   // on the focused tile
         device.waitUntil(Until.hasObject(TILE_MENU), TIMEOUT_MS) { "The tile's menu didn't open" }
         waitForDialogFocus(home)
-        // Past Hide, Rename and Tile banner, and Move, offered only with another app shown: the device's apps are what they are.
-        repeat(if (device.hasObject(entry(R.string.home_menu_move))) 4 else 3) { device.pressDPadDown() }
+        // Past Hide, Add to favorites, Rename and Tile banner, and Move when another app is shown.
+        repeat(if (device.hasObject(entry(R.string.home_menu_move))) 5 else 4) { device.pressDPadDown() }
         // The entry has the focus, not its label.
         device.waitUntil(Until.hasObject(By.pkg(LUNCHER).focused(true).hasChild(entry(R.string.home_menu_info))), TIMEOUT_MS) { "App info didn't get the focus" }
         device.pressDPadCenter()

@@ -79,6 +79,7 @@ class HomeScreenshotTest {
         hasAppInfo: Boolean = true,
         named: Map<String, String> = emptyMap(),
         images: Map<String, TileImage> = emptyMap(),
+        favorites: Boolean = true,
     ): HomeActivity {
         val application = RuntimeEnvironment.getApplication() as HomeTestApplication
         val graph = object : TestHomeGraph(application) {
@@ -87,7 +88,11 @@ class HomeScreenshotTest {
                 (listOf("games", "movies", "music", "news", "photos", "radio", "an app name too long for its tile") + hidden)
                     .map(::app),
             )
-            override val appArrangements = FakeAppArrangements(AppArrangement(order = null, hidden = hidden.map { app(it).launchable }))
+            override val appArrangements = FakeAppArrangements(AppArrangement(
+                order = null, hidden = hidden.map { app(it).launchable },
+                favorites = if (favorites) listOf("games", "movies", "music", "news", "photos").map { app(it).launchable } else emptyList(),
+                secondFavorites = if (favorites) listOf("radio", "an app name too long for its tile").map { app(it).launchable } else emptyList(),
+            ))
             override val clock = FakeClock()
             override val appearanceSettings = FakeAppearanceSettings(appearance)
             // The real drawing, of a picture stored as the library stores it (landscape()).
@@ -187,9 +192,16 @@ class HomeScreenshotTest {
     }
 
     /** Opens the menu of the tile of [label], as a long press of OK on it would, its zoom done. */
-    private fun HomeActivity.openMenu(label: String) {
-        tile(label).requestFocus()
-        tile(label).performLongClick()
+    private fun HomeActivity.openMenu(label: String, inFavorites: Boolean = false) {
+        val tile = if (inFavorites) {
+            val favorites = findViewById<AppTilesView>(R.id.home_favorites)
+            (0 until favorites.childCount).map { favorites.getChildAt(it) as AppTileView }.single { it.app.name == label }
+        } else {
+            openGridForTest()
+            tile(label)
+        }
+        tile.requestFocus()
+        tile.performLongClick()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
     }
 
@@ -202,6 +214,7 @@ class HomeScreenshotTest {
 
     /** Moves Music one place right, as Move in its menu and the D-pad would. */
     private fun HomeActivity.moveMusic() {
+        openGridForTest()
         tile("Music").startMoving()
         dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
         dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
@@ -210,14 +223,14 @@ class HomeScreenshotTest {
 
     @Test
     fun homeScreen() {
-        start().window.decorView.captureFocused("src/test/screenshots/home/home_screen.png")
+        start(favorites = false).window.decorView.captureFocused("src/test/screenshots/home/home_screen.png")
     }
 
     // A 4:3 screen, 720x540 dp: four tiles in a row, of about the size they have at 1080p.
     @Test
     @Config(qualifiers = "+w720dp")
     fun homeScreen4by3() {
-        start().window.decorView.captureFocused("src/test/screenshots/home/home_screen_4by3.png")
+        start().also { it.openGridForTest() }.window.decorView.captureFocused("src/test/screenshots/home/home_screen_4by3.png")
     }
 
     // 1080p at 160 dpi, as some TV boxes are set, 1920x1080 dp: ten tiles in a row, of about the
@@ -225,7 +238,7 @@ class HomeScreenshotTest {
     @Test
     @Config(qualifiers = "+w1920dp-h1080dp-mdpi")
     fun homeScreen160dpi() {
-        start().window.decorView.captureFocused("src/test/screenshots/home/home_screen_160dpi.png")
+        start().also { it.openGridForTest() }.window.decorView.captureFocused("src/test/screenshots/home/home_screen_160dpi.png")
     }
 
     // Every option away from its default but the time's and the date's, which would hide what the
@@ -238,7 +251,7 @@ class HomeScreenshotTest {
             TileStyle(Corners.Radius(12)),
             TopBarAppearance(clockSide = Side.RIGHT, timeSide = Side.RIGHT),
         )
-        start(appearance = appearance).window.decorView.captureFocused("src/test/screenshots/home/home_screen_appearance.png")
+        start(appearance = appearance).also { it.openGridForTest() }.window.decorView.captureFocused("src/test/screenshots/home/home_screen_appearance.png")
     }
 
     // The tvOS-like look: the focused tile lifted, without a frame, its shadow under it, and its
@@ -254,7 +267,7 @@ class HomeScreenshotTest {
     @Test
     fun homeScreenWithALongAppName() {
         val activity = start(appearance = Appearance(TileGeometry(appName = AppName.WHEN_FOCUSED)))
-        val tiles = activity.findViewById<AppTilesView>(R.id.home_apps)
+        val tiles = activity.findViewById<AppTilesView>(R.id.home_favorites)
         tiles.getChildAt(tiles.childCount - 1).requestFocus()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))   // the zoom and the name's fade
 
@@ -262,7 +275,7 @@ class HomeScreenshotTest {
     }
 
     // Two apps renamed, every name shown: the names given below the tiles and on the cards, and the
-    // apps sorted by them.
+    // favorites keeping their saved row order.
     @Test
     fun homeScreenWithRenamedApps() {
         val appearance = Appearance(TileGeometry(appName = AppName.ALWAYS))
@@ -323,11 +336,11 @@ class HomeScreenshotTest {
         captureScreenFocused("src/test/screenshots/home/home_menu_above.png")
     }
 
-    // The menu of a tile in the first row, the rows at the top, its name shown: below the name,
-    // where there's no room above.
+    // A first-line favorite's five-entry menu fits below its name on 1080p; the longer grid
+    // menu now takes the side, covered by menuBeside and the placement tests.
     @Test
     fun menuBelow() {
-        start(appearance = Appearance(topLeftTiles.copy(appName = AppName.WHEN_FOCUSED))).openMenu("Music")
+        start(appearance = Appearance(topLeftTiles.copy(appName = AppName.WHEN_FOCUSED))).openMenu("Music", inFavorites = true)
 
         captureScreenFocused("src/test/screenshots/home/home_menu_below.png")
     }

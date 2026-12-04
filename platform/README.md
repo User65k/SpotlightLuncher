@@ -24,7 +24,7 @@ platform/
     │   │   │   └── PreferencesAppearanceSettings.kt AppearanceSettings on SharedPreferences: a key per option, and its stored form; the wallpaper's picture
     │   │   ├── apps/
     │   │   │   ├── PackageManagerInstalledApps.kt   InstalledApps on PackageManager, and LauncherApps for when apps change
-    │   │   │   ├── PreferencesAppArrangements.kt    AppArrangements on SharedPreferences: the file and its format
+    │   │   │   ├── PreferencesAppArrangements.kt    AppArrangements on SharedPreferences: grid, hidden apps and two ordered favorites lines
     │   │   │   ├── PreferencesAppCustomizations.kt  AppCustomizations on SharedPreferences: a file of its own, a JSON object per app (its name; its tile's picture, framing and look)
     │   │   │   ├── PackageManagerAppInfoScreen.kt   AppInfoScreen on PackageManager: whether an activity takes the intent App info starts
     │   │   │   ├── BannerImages.kt                  AppImages<Bitmap>: draws an app's own Banner into a bitmap of the tile's size
@@ -108,6 +108,23 @@ is in a package of its own (`images/`: the caches' file format; `outside/`: aski
   file per picture, in the same file format (`PixelFiles`), but draws them in jobs, so it writes
   each in the job that drew it.
 - **Public,** since `AppGraph` in `:app` creates them; no other module depends on this one.
+
+## App arrangement storage
+
+`PreferencesAppArrangements` keeps `AppArrangement` in the `arrangement` preferences file.
+`order`, `hidden`, `favorites` and `secondFavorites` each encode one ordered list as a string,
+one `package/activity` per line. The favorites keys map to the two flat domain fields; neither
+changes the grid order. Missing favorites keys read as empty lists, so arrangements from older
+versions need no migration. Saving an empty favorites line removes its key; nonempty lines use
+the same encoding as the existing order and hidden list. An absent `order` key still means the
+grid is automatic, distinct from an explicitly empty order.
+
+Malformed lines are skipped independently in each list. The adapter retains stored identities
+and duplicates as data; `homeApps` owns activity reconciliation, visibility and first-occurrence
+deduplication across favorites lines. One save writes all fields in the same preferences edit,
+updates the in-memory value and notifies listeners immediately. `PreferencesAppArrangementsTest`
+writes the storage format explicitly and checks old arrangements, both new keys, process-restart
+round trips, clearing membership, malformed entries and favorites-only notifications.
 
 ## Another app's answers
 

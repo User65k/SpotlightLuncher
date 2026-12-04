@@ -1,9 +1,27 @@
 package com.luncher.launcher.home
 
+import android.os.Looper
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.luncher.launcher.ui.ListEntry
+import java.time.Duration
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
+
+/** Grid regressions opt into the separate Apps page; ordinary startup stays on favorites. */
+internal fun HomeActivity.openGridForTest(settleSlide: Boolean = true) {
+    val body = findViewById<HomeBody>(R.id.home_body)
+    val entry = findViewById<View>(R.id.home_apps_entry)
+    if (findViewById<AppTilesView>(R.id.home_apps).childCount == 0) entry.performClick()
+    else body.openGrid(entry, View.FOCUS_RIGHT)
+    shadowOf(Looper.getMainLooper()).idle()
+    if (settleSlide) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        body.computeScroll()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+}
 
 /** The tile menu that shows now, or null. */
 internal fun shownMenu(): TileMenu? = (ShadowDialog.getLatestDialog() as? TileMenu)?.takeIf { it.isShowing }

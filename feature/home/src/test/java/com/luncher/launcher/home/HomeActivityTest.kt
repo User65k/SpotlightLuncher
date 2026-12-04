@@ -78,7 +78,7 @@ class HomeActivityTest {
         }
     }
 
-    private fun start() = Robolectric.buildActivity(HomeActivity::class.java).setup()
+    private fun start() = Robolectric.buildActivity(HomeActivity::class.java).setup().also { it.get().openGridForTest() }
 
     private fun HomeActivity.tiles(): List<AppTileView> {
         val tiles = findViewById<AppTilesView>(R.id.home_apps)
@@ -145,7 +145,7 @@ class HomeActivityTest {
     }
 
     @Test
-    fun `starts with the first app focused`() {
+    fun `opening Apps from the right starts with the first grid app focused`() {
         assertEquals("Movies", start().get().focusedLabel())
     }
 
@@ -483,6 +483,7 @@ class HomeActivityTest {
 
         RuntimeEnvironment.setQualifiers("+tvdpi")   // 960x540 dp at 720p
         controller.configurationChange().visible()   // Robolectric shows the new window only when told
+        controller.get().openGridForTest()
 
         val activity = controller.get()
         assertEquals(listOf("Movies", "Music", "News"), activity.labels())
@@ -579,6 +580,29 @@ class HomeActivityTest {
         val top = tile.top - grid.scrollY
         val bottom = tile.bottom - grid.scrollY
         assertTrue("tile at $top to $bottom, view 0 to ${grid.height}", top >= 0 && bottom <= grid.height - grid.paddingBottom)
+    }
+
+    @Test
+    fun `a stop and start keep the grid's focused app and its inner vertical scroll`() {
+        installedApps.apps = (1..150).map { app("app%03d".format(it)) }
+        val controller = start()
+        val activity = controller.get()
+        val tile = activity.tiles()[145]
+        tile.requestFocus()
+        val grid = activity.findViewById<AppTilesView>(R.id.home_apps)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        grid.computeScroll()
+        val scroll = grid.scrollY
+        assertTrue(scroll > 0)
+
+        controller.pause().stop().restart().start().resume()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        grid.computeScroll()
+
+        assertTrue(activity.findViewById<HomeBody>(R.id.home_body).gridOpen)
+        assertSame(tile, activity.window.decorView.findFocus())
+        assertEquals(scroll, grid.scrollY)
+        assertInView(grid, tile)
     }
 
     private fun HomeActivity.emptyText() = findViewById<TextView>(R.id.home_empty).text.toString()

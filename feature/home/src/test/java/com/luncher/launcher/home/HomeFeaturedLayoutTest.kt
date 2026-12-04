@@ -11,6 +11,8 @@ import android.widget.TextView
 import com.luncher.domain.appearance.Appearance
 import com.luncher.domain.appearance.FakeAppearanceSettings
 import com.luncher.domain.appearance.VerticalAlignment
+import com.luncher.domain.apps.AppArrangement
+import com.luncher.domain.apps.FakeAppArrangements
 import com.luncher.domain.apps.FakeInstalledApps
 import com.luncher.domain.apps.FakeInstalledApps.Companion.app
 import com.luncher.domain.content.ContentCatalog
@@ -48,7 +50,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import com.luncher.launcher.ui.R as UiR
 
-/** Header and grid share one viewport on every TV, language and text scale, not two stacked ones. */
+/** Header and favorites share one viewport on every TV, language and text scale, not two stacked ones. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [33, Config.TARGET_SDK])
@@ -88,6 +90,11 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
             listOf(ContentChannel(1, source, "A channel", continuing.map { it.copy(watchNextType = null) })))
         application.graph = object : TestHomeGraph(application) {
             override val installedApps = FakeInstalledApps((1..15).map { app("app%02d".format(it)) } + app("movies"))
+            override val appArrangements = FakeAppArrangements(AppArrangement(
+                order = null, hidden = emptyList(),
+                favorites = (1..5).map { app("app%02d".format(it)).launchable },
+                secondFavorites = (6..10).map { app("app%02d".format(it)).launchable },
+            ))
             override val contentSettings = settings
             override val appearanceSettings = appearance
             override val jobs = this@HomeFeaturedLayoutTest.jobs
@@ -111,7 +118,7 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
             // Advancing Robolectric's clock does not draw the scrolling frame.
             findViewById<HomeBody>(R.id.home_body).computeScroll()
-            findViewById<AppTilesView>(R.id.home_apps).computeScroll()
+            findViewById<AppTilesView>(R.id.home_favorites).computeScroll()
             shadowOf(Looper.getMainLooper()).idle()
             jobs.runAll()
         }
@@ -124,7 +131,7 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
     }
 
     @Test
-    fun `ready header shares the original body with the grid and captions and focus stay inside it`() {
+    fun `ready header shares the original body with favorites and captions and focus stay inside it`() {
         val activityController = Robolectric.buildActivity(HomeActivity::class.java).setup()
         controller = activityController
         val home = activityController.get()
@@ -132,7 +139,7 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
         val bar = home.findViewById<View>(R.id.home_top_bar)
         val body = home.findViewById<HomeBody>(R.id.home_body)
         val header = home.findViewById<FeaturedContentView>(R.id.home_featured)
-        val grid = home.findViewById<AppTilesView>(R.id.home_apps)
+        val grid = home.findViewById<AppTilesView>(R.id.home_favorites)
         val column = home.findViewById<LinearLayout>(R.id.home_content_rows)
         val artwork = home.findViewById<FeaturedArtworkView>(R.id.home_featured_artwork)
         val originalBar = bounds(bar)

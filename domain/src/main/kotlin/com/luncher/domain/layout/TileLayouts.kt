@@ -44,6 +44,13 @@ class TileLayouts(geometry: TileGeometry, pixelsPerDp: Float, nameHeight: Int = 
      */
     fun tileSize(width: Int): TileSize = tiles(tileCount = 0, width, height = 0).let { TileSize(it.tileWidth, it.tileHeight) }
 
+    /**
+     * Two independently ordered horizontal favorites lines, sharing the grid's tile size,
+     * spacing and name room. Editing reserves both rows, even an empty insertion target.
+     */
+    fun favorites(firstCount: Int, secondCount: Int, width: Int, height: Int, editing: Boolean = false): TileFavorites =
+        TileFavorites(firstCount, secondCount, width, height, tileSize(width), gap, nameRoom, editing)
+
     /** Where a moved tile goes among [tileCount] tiles [width] pixels wide: as [tiles], whatever the height. */
     fun moves(tileCount: Int, width: Int): TileMoves = grid(tileCount, width, height = 0, VerticalAlignment.TOP)
 

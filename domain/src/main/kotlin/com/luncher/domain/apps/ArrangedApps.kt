@@ -26,6 +26,57 @@ class ArrangedApps internal constructor(
     private val byLabel: Comparator<HomeApp>,
 ) {
 
+    /** The first favorites line, in its own order, with only shown apps. */
+    val favorites: List<HomeApp>
+
+    /** The second favorites line, in its own order, with only shown apps. */
+    val secondFavorites: List<HomeApp>
+
+    init {
+        if (stored.favorites.isEmpty() && stored.secondFavorites.isEmpty()) {
+            favorites = emptyList()
+            secondFavorites = emptyList()
+        } else {
+            val byId = shown.associateBy { it.launchable }
+            favorites = stored.favorites.mapNotNull { byId[it] }
+            secondFavorites = stored.secondFavorites.mapNotNull { byId[it] }
+        }
+    }
+
+    /** Appends a shown [app] to the first line unless it is already in either line. */
+    fun favorite(app: HomeApp): AppArrangement {
+        require(app in shown) { "not shown: ${app.launchable}" }
+        val current = arrangement
+        if (app.launchable in current.favorites || app.launchable in current.secondFavorites) return current
+        return current.copy(favorites = current.favorites + app.launchable)
+    }
+
+    /** Removes a shown [app] from both saved favorites lines, leaving the grid untouched. */
+    fun unfavorite(app: HomeApp): AppArrangement {
+        require(app in shown) { "not shown: ${app.launchable}" }
+        return arrangement.let { current ->
+            current.copy(favorites = current.favorites - app.launchable, secondFavorites = current.secondFavorites - app.launchable)
+        }
+    }
+
+    /**
+     * What to store with the shown favorites replaced by [first] and [second]. Every input must
+     * be shown; duplicates keep their first occurrence across the two lines. Hidden and absent
+     * saved favorites stay in their line after their nearest retained predecessor, or first.
+     * The grid order is unchanged, including an order not yet set by hand.
+     */
+    fun withFavorites(first: List<HomeApp>, second: List<HomeApp>): AppArrangement {
+        require(first.all { it in shown } && second.all { it in shown }) { "favorites must be shown" }
+        val shownIds = shown.mapTo(HashSet()) { it.launchable }
+        val firstIds = first.map { it.launchable }.distinct()
+        val claimed = firstIds.toSet()
+        val secondIds = second.map { it.launchable }.distinct().filter { it !in claimed }
+        return arrangement.copy(
+            favorites = keepAbsent(firstIds, stored.favorites, shownIds),
+            secondFavorites = keepAbsent(secondIds, stored.secondFavorites, shownIds),
+        )
+    }
+
     /**
      * [app] hidden, first among the hidden apps: the most recently hidden is the one most likely
      * to be wanted back. The shown apps keep their order.
@@ -122,6 +173,8 @@ class ArrangedApps internal constructor(
             return AppArrangement(
                 order = stored.order?.let { keepAbsent(shown.map { app -> app.launchable }, it, installed) },
                 hidden = keepAbsent(hidden.map { it.launchable }, stored.hidden, installed),
+                favorites = stored.favorites,
+                secondFavorites = stored.secondFavorites,
             )
         }
 }

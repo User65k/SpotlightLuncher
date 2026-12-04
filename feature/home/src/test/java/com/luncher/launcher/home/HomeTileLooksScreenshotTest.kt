@@ -84,6 +84,7 @@ class HomeTileLooksScreenshotTest {
             shadowOf(Looper.getMainLooper()).idle()
         }
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(WorkingDialog.SHORTEST))   // the window closed
+        activity.openGridForTest()
         return activity
     }
 

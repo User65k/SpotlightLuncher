@@ -128,7 +128,7 @@ class HomeTileImagesTest {
         return WorkingCopyImages(application).also { copies = it }
     }
 
-    private fun start(): ActivityController<HomeActivity> = Robolectric.buildActivity(HomeActivity::class.java).setup()
+    private fun start(): ActivityController<HomeActivity> = Robolectric.buildActivity(HomeActivity::class.java).setup().also { it.get().openGridForTest(settleSlide = false) }
 
     /** The next job run, then what it posted to the main thread. */
     private fun runNextJob() {
