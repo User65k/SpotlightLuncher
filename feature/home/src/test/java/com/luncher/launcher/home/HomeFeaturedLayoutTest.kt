@@ -151,7 +151,16 @@ class HomeFeaturedLayoutTest(private val screen: TvScreen) {
         assertEquals(0, grid.top)
         assertEquals(body.height, originalHeight)
         settings.save(ContentPreferences(watchNextEnabled = true, channelsEnabled = true))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(View.INVISIBLE, header.visibility)
+        assertFalse(header.isFocusable)
+        assertEquals(header.headerHeight, grid.top)
+        val loadingGrid = bounds(grid)
+        val loadingTiles = (0 until grid.childCount).map { bounds(grid.getChildAt(it)) }
         home.settle()
+        assertEquals("favorites viewport stays put after loading on $screen", loadingGrid, bounds(grid))
+        assertEquals("both favorites lines stay put after loading on $screen", loadingTiles,
+            (0 until grid.childCount).map { bounds(grid.getChildAt(it)) })
         assertEquals(View.VISIBLE, header.visibility)
         assertEquals(1L, checkNotNull(header.program).id)
         assertEquals(2, home.rows().size)

@@ -698,10 +698,13 @@ and never takes initial focus. Up from the first favorites line (or the Apps ent
 Left/Right moves backward/forward with wraparound, skipping unusable artwork, and OK opens the shown program
 through `ContentLauncher`. Down returns to the departed app, or a remaining tile if it was
 removed; Up reaches the settings entry. A focused header keeps focus when the apps refresh;
-filtering it away returns focus to the grid. `FeaturedContentView` stays `GONE`, reserving no
-space, until a poster and the branding attempts
-have completed. The poster falls back to a thumbnail, and a published logo to the source app's
-logo or icon through `ContentSourceImages`; a missing logo leaves the source name. All images
+filtering it away returns focus to the grid. While the opted-in catalog or its first slide loads,
+`FeaturedContentView` stays `INVISIBLE`, reserving the same caption space as a ready slide so
+neither favorites line moves when the text appears. It takes no focus and exposes no accessibility
+entry until a poster and the branding attempts have completed. With both opt-ins off, no eligible
+candidates or all artwork attempts failed, it stays `GONE`, reserving no space. The poster falls
+back to a thumbnail, and a published logo to the source app's logo or icon through
+`ContentSourceImages`; a missing logo leaves the source name. All images
 load in separate `LatestRequest` jobs at `JobPriority.FEATURED_ARTWORK`, below visible cards and
 startup work. Artwork requests preserve their ratio within 1280×720 and one million pixels;
 source logos are bounded to 512×512. No view starts a worker or performs package lookups.
@@ -718,8 +721,8 @@ masks reveal the actual wallpaper, with the bottom fully transparent before the 
 overscan margin; no solid backdrop is substituted. Drawing reuses the masks, crop and paints.
 Clearing drops image references without recycling bitmaps shared with another consumer.
 
-A ready caption area takes at most 220 dp or 40% of the body viewport, with the grid using the
-rest. Only that caption area reserves body space. `FeaturedArtworkView` is the first root sibling
+The caption area, loading or ready, takes at most 220 dp or 40% of the body viewport, with the grid
+using the rest. Only that caption area reserves body space. `FeaturedArtworkView` is the first root sibling
 in `home_activity.xml`, behind the top-bar/body column and above the wallpaper. It starts at the
 screen's top, including behind the fixed clock and settings, and draws the artwork at 80% of
 the screen's height, aligned to the right edge so its right side is not cropped away. It extends
@@ -727,8 +730,8 @@ behind the grid without being clipped by its scrolling. Separating the artwork c
 the grid's reserved viewport. `HomeBody` translates the root artwork by `-scrollY`, so captions
 and artwork scroll away together on the way to content rows while the top bar stays fixed; those
 rows still use the full body viewport. The root artwork stays `INVISIBLE` but measured before
-the first slide, while the `GONE` header is explicitly premeasured against the whole body, not its
-previous measured height, to size artwork requests without reserving loading space. Rotation and
+the first slide. The header is measured against the whole body, not its previous measured height,
+to size artwork requests without changing its reserved caption space. Rotation and
 loads pause when the body scrolls away from the top; a ready header keeps its space meanwhile. Changes
 to candidates or geometry cancel stale work, and stopping home cancels loads, posted results
 and rotation and clears both halves of a fade. A fresh access-checked candidate list is needed
@@ -736,8 +739,9 @@ on return before loading can resume. Failed images are tried only once per input
 
 `HomeFeaturedTest` covers background jobs, fallbacks, bounded retries, rotation and cancellation,
 including separate Watch Next and preview row-ID namespaces; `HomeFeaturedIntegrationTest` checks
-actual activity startup, channel-only slides, watched-show updates and filter changes even with
-unchanged rows, lifecycle and grid/content focus. The instrumented `HomeContentTest` checks
+actual activity startup with stable favorites bounds throughout catalog, poster and logo loading,
+channel-only slides, watched-show updates and filter changes even with unchanged rows, lifecycle
+and grid/content focus. The instrumented `HomeContentTest` checks
 Left/Right handoffs and the appwise round-robin order with three synthetic publishers. `HomeFeaturedLayoutTest` checks the shared viewport and
 caption bounds on every supported TV and language at API 33 and 36. `FeaturedContentViewTest`
 checks root-layer feathers, caption-only focus bounds, crossfade timing and optional metadata;

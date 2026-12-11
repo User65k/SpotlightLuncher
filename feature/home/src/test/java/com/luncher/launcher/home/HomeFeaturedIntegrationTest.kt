@@ -192,6 +192,17 @@ class HomeFeaturedIntegrationTest {
         assertEquals(body().height, home.findViewById<View>(R.id.home_content_rows).top)
     }
 
+    private fun assertLoadingHeaderSpace() {
+        assertEquals(View.INVISIBLE, header().visibility)
+        assertEquals(View.INVISIBLE, home.findViewById<View>(R.id.home_featured_artwork).visibility)
+        assertNull(header().program)
+        assertFalse(header().isFocusable)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, header().importantForAccessibility)
+        assertTrue(header().headerHeight > 0)
+        assertEquals(header().headerHeight, grid().top)
+        assertEquals(body().height, header().headerHeight + grid().height)
+    }
+
     private fun scrollFrame() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         body().computeScroll()
@@ -269,21 +280,32 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
-    fun `startup keeps the full favorites viewport until both the poster and source logo result are delivered`() {
+    fun `startup reserves Featured space so neither favorites line moves when captions arrive`() {
         settings.save(enabled)
         start()
         val originalBar = bounds(home.findViewById(R.id.home_top_bar))
-        assertNoHeaderSpace()
+        assertLoadingHeaderSpace()
+        val originalGrid = bounds(grid())
+        val originalTiles = (0 until grid().childCount).map { bounds(grid().getChildAt(it)) }
+        val originalFocus = home.window.decorView.findFocus()
+        fun assertFavoritesUnchanged() {
+            assertEquals(originalGrid, bounds(grid()))
+            assertEquals(originalTiles, (0 until grid().childCount).map { bounds(grid().getChildAt(it)) })
+            assertSame(originalFocus, home.window.decorView.findFocus())
+        }
         step(JobPriority.CONTENT)
-        assertNoHeaderSpace()
+        assertLoadingHeaderSpace()
+        assertFavoritesUnchanged()
         step(JobPriority.FEATURED_ARTWORK)
         assertEquals(listOf(featured.posterUri), artwork.requests.map { it.uri })
-        assertNoHeaderSpace()
+        assertLoadingHeaderSpace()
+        assertFavoritesUnchanged()
         assertEquals(listOf(JobPriority.FEATURED_ARTWORK), jobs.pendingPriorities())
         assertTrue(jobs.runNext())
         assertTrue("logo loaded but not delivered", sources.requests.isNotEmpty())
-        assertNoHeaderSpace()
+        assertLoadingHeaderSpace()
         idle()
+        assertFavoritesUnchanged()
         assertEquals(View.VISIBLE, header().visibility)
         assertEquals(featured, header().program)
         val slide = header().getChildAt(header().childCount - 1)
@@ -307,6 +329,33 @@ class HomeFeaturedIntegrationTest {
     }
 
     @Test
+    fun `an empty catalog releases the loading caption space`() {
+        content.catalog = ContentCatalog()
+        settings.save(enabled)
+        start()
+        assertLoadingHeaderSpace()
+        step(JobPriority.CONTENT)
+        assertNoHeaderSpace()
+        assertEquals(0, jobs.pending)
+        assertTrue(artwork.requests.isEmpty())
+    }
+
+    @Test
+    fun `opting out during the catalog read releases the caption space and cancels loading`() {
+        settings.save(enabled)
+        start()
+        assertLoadingHeaderSpace()
+        settings.save(ContentPreferences())
+        idle()
+        assertNoHeaderSpace()
+        jobs.runAll()
+        idle()
+        assertNoHeaderSpace()
+        assertEquals(0, content.reads)
+        assertTrue(artwork.requests.isEmpty())
+    }
+
+    @Test
     fun `a failed published logo still waits for the source logo attempt before revealing the header`() {
         val branded = featured.copy(logoUri = "content://branding/missing")
         content.catalog = ContentCatalog(watchNext = listOf(branded))
@@ -315,10 +364,10 @@ class HomeFeaturedIntegrationTest {
         start()
         step(JobPriority.CONTENT)
         step(JobPriority.FEATURED_ARTWORK)
-        assertNoHeaderSpace()
+        assertLoadingHeaderSpace()
         step(JobPriority.FEATURED_ARTWORK)
         assertEquals(listOf(branded.posterUri, branded.logoUri), artwork.requests.map { it.uri })
-        assertNoHeaderSpace()
+        assertLoadingHeaderSpace()
         step(JobPriority.FEATURED_ARTWORK)
         assertEquals(View.VISIBLE, header().visibility)
         assertEquals(branded, header().program)
@@ -404,11 +453,11 @@ class HomeFeaturedIntegrationTest {
         artwork.images[checkNotNull(candidate.posterUri)] = bitmap()
         ready()
         settings.save(enabled.copy(watchNextEnabled = false))
-        assertEquals(View.GONE, header().visibility)
+        assertEquals(View.INVISIBLE, header().visibility)
         assertNull(header().program)
         assertEquals(1, content.listenerCount)
         idle()
-        assertNoHeaderSpace()
+        assertLoadingHeaderSpace()
         settle()
         assertEquals(1, rows().size)
         assertEquals(candidate, rows().single().cards.single().program)

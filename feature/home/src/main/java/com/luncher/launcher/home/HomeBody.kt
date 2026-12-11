@@ -16,7 +16,7 @@ import com.luncher.domain.layout.TileLayouts
 import kotlin.math.roundToInt
 
 /**
- * Favorites share the first viewport with a ready Featured header; content follows below it.
+ * Favorites share the first viewport with a loading or ready Featured header; content follows below it.
  * The app grid is a separate horizontal page with the whole viewport, under the fixed top bar.
  * Only the active page participates in focus search, even while both pages are sliding.
  */
@@ -318,7 +318,7 @@ internal class HomeBody(context: Context, attrs: AttributeSet?) : ViewGroup(cont
         favorites.visibility = homeVisibility
         rows.visibility = homeVisibility
         appsEntry.visibility = if (!gridOpen && favorites.childCount == 0) VISIBLE else GONE
-        if (featured.visibility != GONE) featured.visibility = homeVisibility
+        if (featured.visibility != GONE) featured.visibility = if (featured.program != null) homeVisibility else INVISIBLE
         artwork?.visibility = if (featured.program != null) homeVisibility else INVISIBLE
     }
 

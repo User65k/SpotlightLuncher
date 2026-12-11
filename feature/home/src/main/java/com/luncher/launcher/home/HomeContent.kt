@@ -240,6 +240,7 @@ internal class HomeContent(
         if (!watching) {
             catalogState = CatalogState.PENDING
             cancelArtworkRetention()
+            featured.show(emptyList(), emptyMap(), loadingCatalog = true)
             watching = true
             content.addListener(contentChanged)
             content.refresh()
@@ -301,7 +302,9 @@ internal class HomeContent(
     private fun render() {
         retainArtwork()
         val names = sources.mapValues { it.value.name }
-        featured.show(featuredPrograms(catalog, preferences, excluded + body.context.packageName), names)
+        val loadingCatalog = catalogState == CatalogState.PENDING && (preferences.watchNextEnabled || preferences.channelsEnabled)
+        val candidates = if (loadingCatalog) emptyList() else featuredPrograms(catalog, preferences, excluded + body.context.packageName)
+        featured.show(candidates, names, loadingCatalog = loadingCatalog)
         val next = contentRows(catalog, preferences, body.context.getString(R.string.home_content_watch_next), names,
             excludedPackages = excluded + body.context.packageName)
         if (next == rendered && (next.isEmpty() || sources == renderedSources)) {

@@ -85,10 +85,12 @@ class FeaturedContentViewTest {
     private fun currentSlide(view: FeaturedContentView) = view.getChildAt(view.childCount - 1) as ViewGroup
 
     @Test
-    fun `first load has no poster logo caption placeholder or focus stop`() {
+    fun `loading reserves invisible caption space without a poster logo caption or focus stop`() {
         val view = view()
+        view.reserveSpace()
         FeaturedSamples.layout(view)
-        assertEquals(View.GONE, view.visibility)
+        assertEquals(View.INVISIBLE, view.visibility)
+        assertTrue(view.headerHeight > 0)
         assertNull(view.program)
         assertFalse(view.isFocusable)
         assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, view.descendantFocusability)

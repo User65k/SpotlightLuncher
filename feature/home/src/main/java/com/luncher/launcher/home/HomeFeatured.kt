@@ -58,6 +58,7 @@ internal class HomeFeatured(
     }
 
     private var started = false
+    private var loadingCatalog = false
     private var programs: List<ContentProgram> = emptyList()
     private var names: Map<String, String> = emptyMap()
     private val failed = HashSet<ContentProgram>()
@@ -124,6 +125,7 @@ internal class HomeFeatured(
 
     fun stop() {
         started = false
+        loadingCatalog = false
         cancelLoad()
         cancelRotation()
         resume = null
@@ -139,8 +141,9 @@ internal class HomeFeatured(
         view.clear()
     }
 
-    fun show(programs: List<ContentProgram>, sourceNames: Map<String, String>) {
-        if (!started || (this.programs == programs && names == sourceNames)) return
+    fun show(programs: List<ContentProgram>, sourceNames: Map<String, String>, loadingCatalog: Boolean = false) {
+        if (!started || (this.programs == programs && names == sourceNames && this.loadingCatalog == loadingCatalog)) return
+        this.loadingCatalog = loadingCatalog
         val manual = manualSelection()
         cancelLoad()
         cancelRotation()
@@ -165,8 +168,10 @@ internal class HomeFeatured(
         if (this.programs.isEmpty()) {
             current = null
             view.clear()
+            if (loadingCatalog) view.reserveSpace()
             return
         }
+        view.reserveSpace()
         layout()
     }
 
@@ -255,6 +260,7 @@ internal class HomeFeatured(
         }
         // One survivor (or no usable artwork at all): leave no retry/rotation callback behind.
         cancelRotation()
+        if (current == null && view.visibility != View.GONE) view.clear()
     }
 
     private fun begin(selection: Selection): Boolean {
@@ -264,6 +270,7 @@ internal class HomeFeatured(
             failed.add(program)
             return false
         }
+        view.reserveSpace()
         val results = Results(handler)
         delivery = results
         request = LatestRequest(graph.jobs, JobPriority.FEATURED_ARTWORK, results::post)

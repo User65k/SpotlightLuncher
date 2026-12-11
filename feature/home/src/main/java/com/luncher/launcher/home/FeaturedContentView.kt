@@ -26,7 +26,7 @@ import com.luncher.launcher.ui.R as UiR
 
 /**
  * A focusable Watch Next slideshow. The owner supplies complete slides and handles navigation
- * and activation; until the first is ready this takes no room and draws nothing.
+ * and activation; while loading, an invisible caption slot keeps favorites in place.
  *
  * Only the caption reserves space in the body. [FeaturedArtworkView] draws the same slides behind
  * the whole home screen, including the fixed top bar, without moving the caption or grid viewport.
@@ -111,6 +111,10 @@ internal class FeaturedContentView(context: Context, attrs: AttributeSet? = null
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         setOnClickListener { activated?.invoke() }
         for (slide in slides) addView(slide)
+    }
+
+    fun reserveSpace() {
+        if (program == null) visibility = INVISIBLE
     }
 
     /** Shows all caption and image changes together; only subsequent complete slides crossfade. */
